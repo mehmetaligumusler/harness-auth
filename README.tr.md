@@ -4,7 +4,7 @@
 
 # HarnessAuth
 
-**Claude Code, OpenCode, ZCode Desktop ve Antigravity CLI (`agy`) hesap ve özel modellerini tek bir merkezi kasadan yönetin.**
+**Claude Code, OpenCode, ZCode Desktop, Antigravity CLI (`agy`) ve Hermes Agent hesap ve özel modellerini tek bir merkezi kasadan yönetin.**
 
 HarnessAuth, tüm AI kodlama araçlarınızın OAuth oturumlarını, Z.AI/BigModel API anahtarlarını ve `opencode.jsonc` uyumlu özel modellerini **Windows Credential Manager + AES-256-GCM** ile şifrelenmiş tek bir kasada (`vault.json`) saklar; istediğiniz hesap veya modeli istediğiniz araçta tek tıkla çalıştırmanızı sağlar. ZCode OAuth köprüsü ayrı bir yan EXE olmadan doğrudan uygulamanın içine gömülü **tek EXE** ve **tek kurulum dosyası** olarak dağıtılır.
 
@@ -24,13 +24,13 @@ HarnessAuth, tüm AI kodlama araçlarınızın OAuth oturumlarını, Z.AI/BigMod
 
 ## Araç Desteği Matrisi
 
-| Hesap / Yöntem | Claude Code | OpenCode (`opencode.jsonc`) | ZCode (`~/.zcode/v2/`) | Antigravity CLI (`agy`) |
-|---|:---:|:---:|:---:|:---:|
-| **ZCode OAuth** | ✅ (Gömülü proxy) | ✅ (Gömülü proxy) | ✅ (`oauth` modu) | — |
-| **Z.AI / BigModel API Key** | ✅ (Doğrudan Anthropic) | ✅ (`providers.harness-auth`) | ✅ (`standard-personal` kuralı) | — |
-| **Claude OAuth** | ✅ (`~/.claude/.credentials.json`) | — | — | — |
-| **Özel Model (`opencode.jsonc`)** | ✅ (Anthropic & yerleşik OpenAI↔Anthropic Bridge) | ✅ (`providers.<slug>`) | — | — |
-| **Antigravity OAuth** | — | — | — | ✅ (Credential Manager + mirror) |
+| Hesap / Yöntem | Claude Code | OpenCode (`opencode.jsonc`) | ZCode (`~/.zcode/v2/`) | Antigravity CLI (`agy`) | Hermes Agent (`config.yaml` / `.env`) |
+|---|:---:|:---:|:---:|:---:|:---:|
+| **ZCode OAuth** | ✅ (Gömülü proxy) | ✅ (Gömülü proxy) | ✅ (`oauth` modu) | — | ✅ (Gömülü proxy) |
+| **Z.AI / BigModel API Key** | ✅ (Doğrudan Anthropic) | ✅ (`providers.harness-auth`) | ✅ (`standard-personal` kuralı) | — | ✅ (`zai` + `GLM_API_KEY`) |
+| **Claude OAuth** | ✅ (`~/.claude/.credentials.json`) | — | — | — | ✅ (`anthropic` + `CLAUDE_CODE_OAUTH_TOKEN`) |
+| **Özel Model (`opencode.jsonc`)** | ✅ (Anthropic & yerleşik OpenAI↔Anthropic Bridge) | ✅ (`providers.<slug>`) | — | — | ✅ (`custom` + `HARNESSAUTH_CUSTOM_KEY`) |
+| **Antigravity OAuth** | — | — | — | ✅ (Credential Manager + mirror) | — |
 
 ---
 

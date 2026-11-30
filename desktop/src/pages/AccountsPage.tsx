@@ -53,6 +53,7 @@ const HARNESS_LABELS: Record<string, string> = {
   opencode: "OpenCode",
   zcode: "ZCode",
   antigravity: "Antigravity",
+  hermes: "Hermes",
   service: "Servis",
 };
 

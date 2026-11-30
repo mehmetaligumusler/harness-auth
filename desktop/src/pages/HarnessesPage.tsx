@@ -1,6 +1,7 @@
 import * as React from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  Bot,
   CheckCircle2,
   Code2,
   Cpu,
@@ -440,6 +441,20 @@ export function HarnessesPage() {
         null
       : null);
 
+  const effectiveHermesActiveId =
+    state.settings.hermesActiveAccountId ??
+    (state.hermesLive.activeMethod
+      ? compat("hermes").find(
+          (a) =>
+            a.kind === state.hermesLive.activeMethod &&
+            (!state.hermesLive.apiKeyMasked ||
+              a.keyHint === state.hermesLive.apiKeyMasked),
+        )?.id ??
+        compat("hermes").find((a) => a.kind === state.hermesLive.activeMethod)
+          ?.id ??
+        null
+      : null);
+
   const unimportedOpenCodeProviders = state.opencodeLive.providers.filter(
     (p) =>
       !p.isManaged &&
@@ -631,6 +646,53 @@ export function HarnessesPage() {
               {t("agyCaptureBtn")}
             </Button>
           }
+        />
+
+        {/* Hermes Agent */}
+        <HarnessQuickCard
+          harness="hermes"
+          title="Hermes Agent"
+          subtitle="config.yaml & .env — ZCode OAuth, Z.AI API, Özel Model veya Claude"
+          icon={<Bot className="h-5 w-5" />}
+          defaultAddKind="custom_provider"
+          cliBadge={
+            <Badge variant={state.hermesLive.cli.found ? "success" : "secondary"}>
+              {state.hermesLive.cli.found ? t("cliInstalled") : t("cliMissing")}
+            </Badge>
+          }
+          statusBadge={
+            <Badge
+              variant={
+                state.hermesLive.activeMethod === "zcode_oauth" ||
+                state.hermesLive.activeMethod === "claude_oauth"
+                  ? "success"
+                  : state.hermesLive.activeMethod
+                    ? "default"
+                    : "outline"
+              }
+            >
+              {state.hermesLive.activeMethod === "z_api"
+                ? "Z.AI API (Canlı)"
+                : state.hermesLive.activeMethod === "zcode_oauth"
+                  ? "ZCode Proxy (Canlı)"
+                  : state.hermesLive.activeMethod === "custom_provider"
+                    ? "Özel Model (Canlı)"
+                    : state.hermesLive.activeMethod === "claude_oauth"
+                      ? "Claude OAuth (Canlı)"
+                      : t("disabled")}
+            </Badge>
+          }
+          statusHint={
+            state.hermesLive.modelDefault
+              ? `${state.hermesLive.modelProvider ?? "model"} · ${state.hermesLive.modelDefault}`
+              : state.hermesLive.configPath
+          }
+          compatibleAccounts={compat("hermes")}
+          activeAccountId={effectiveHermesActiveId}
+          activeModel={
+            state.settings.hermesActiveModel ?? state.hermesLive.modelDefault
+          }
+          canLaunchFolder
         />
       </div>
     </>

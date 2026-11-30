@@ -10,7 +10,7 @@ export type AccountKind =
   | "claude_oauth"
   | "antigravity_oauth"
   | "custom_provider";
-export type HarnessId = "claude" | "opencode" | "zcode" | "antigravity";
+export type HarnessId = "claude" | "opencode" | "zcode" | "antigravity" | "hermes";
 
 export interface CustomModelDef {
   id: string;
@@ -46,6 +46,9 @@ export interface Settings {
   zcodeAppActiveAccountId: string | null;
   zcodeAppActiveMethod: string;
   antigravityActiveSessionId: string | null;
+  hermesActiveAccountId: string | null;
+  hermesActiveMethod: string;
+  hermesActiveModel: string | null;
 }
 
 export interface UnifiedAccountSummary {
@@ -139,6 +142,21 @@ export interface AntigravityLiveState {
   scope: string | null;
 }
 
+export interface HermesLiveState {
+  cli: CliInfo;
+  homeDir: string;
+  configPath: string;
+  envPath: string;
+  configExists: boolean;
+  modelDefault: string | null;
+  modelProvider: string | null;
+  modelBaseUrl: string | null;
+  keyEnvName: string | null;
+  activeMethod: string | null;
+  apiKeyMasked: string | null;
+  hasApiKey: boolean;
+}
+
 export interface ProxyStatus {
   processAlive: boolean;
   adopted: boolean;
@@ -179,6 +197,7 @@ export interface AppStateDto {
   opencodeLive: OpenCodeLiveState;
   zcodeLive: ZCodeLiveState;
   antigravityLive: AntigravityLiveState;
+  hermesLive: HermesLiveState;
   harnessOauthRunning: boolean;
   harnessOauthTarget: string | null;
   versions: Versions;

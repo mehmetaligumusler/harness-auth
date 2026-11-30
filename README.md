@@ -4,7 +4,7 @@
 
 # HarnessAuth
 
-**Centralized Windows desktop session & custom model manager for Claude Code, OpenCode, ZCode Desktop, and Antigravity CLI (`agy`).**
+**Centralized Windows desktop session & custom model manager for Claude Code, OpenCode, ZCode Desktop, Antigravity CLI (`agy`), and Hermes Agent.**
 
 HarnessAuth stores all OAuth sessions, Z.AI/BigModel API keys, and `opencode.jsonc`-compatible custom providers inside a single **Windows Credential Manager + AES-256-GCM** encrypted vault (`vault.json`). Assign and run any compatible account or model in any harness with one click — shipped as a **single portable EXE** and **single NSIS installer** with the headless ZCode engine compressed and embedded directly inside `HarnessAuth.exe`.
 
@@ -24,13 +24,13 @@ HarnessAuth stores all OAuth sessions, Z.AI/BigModel API keys, and `opencode.jso
 
 ## Harness Compatibility Matrix
 
-| Account Type | Claude Code | OpenCode (`opencode.jsonc`) | ZCode (`~/.zcode/v2/`) | Antigravity CLI (`agy`) |
-|---|:---:|:---:|:---:|:---:|
-| **ZCode OAuth** | ✅ (Embedded proxy) | ✅ (Embedded proxy) | ✅ (`oauth` mode) | — |
-| **Z.AI / BigModel API Key** | ✅ (Direct Anthropic) | ✅ (`providers.harness-auth`) | ✅ (`standard-personal` rule) | — |
-| **Claude OAuth** | ✅ (`~/.claude/.credentials.json`) | — | — | — |
-| **Custom Provider (`opencode.jsonc`)** | ✅ (Anthropic & built-in OpenAI↔Anthropic Bridge) | ✅ (`providers.<slug>`) | — | — |
-| **Antigravity OAuth** | — | — | — | ✅ (Credential Manager + mirror) |
+| Account Type | Claude Code | OpenCode (`opencode.jsonc`) | ZCode (`~/.zcode/v2/`) | Antigravity CLI (`agy`) | Hermes Agent (`config.yaml` / `.env`) |
+|---|:---:|:---:|:---:|:---:|:---:|
+| **ZCode OAuth** | ✅ (Embedded proxy) | ✅ (Embedded proxy) | ✅ (`oauth` mode) | — | ✅ (Embedded proxy) |
+| **Z.AI / BigModel API Key** | ✅ (Direct Anthropic) | ✅ (`providers.harness-auth`) | ✅ (`standard-personal` rule) | — | ✅ (`zai` + `GLM_API_KEY`) |
+| **Claude OAuth** | ✅ (`~/.claude/.credentials.json`) | — | — | — | ✅ (`anthropic` + `CLAUDE_CODE_OAUTH_TOKEN`) |
+| **Custom Provider (`opencode.jsonc`)** | ✅ (Anthropic & built-in OpenAI↔Anthropic Bridge) | ✅ (`providers.<slug>`) | — | — | ✅ (`custom` + `HARNESSAUTH_CUSTOM_KEY`) |
+| **Antigravity OAuth** | — | — | — | ✅ (Credential Manager + mirror) | — |
 
 ---
 

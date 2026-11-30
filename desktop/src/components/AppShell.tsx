@@ -37,6 +37,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       activeHarnesses += 1;
     }
     if (state.antigravityLive.hasKeyringToken) activeHarnesses += 1;
+    if (state.hermesLive.activeMethod) activeHarnesses += 1;
   }
 
   const proxyRunning = !!proxy?.processAlive && !!proxy?.serverRunning;
@@ -84,7 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <StatusDot tone={activeHarnesses > 0 ? "running" : "stopped"} />
             <span className="truncate">
-              {activeHarnesses} / 4 {t("harnessesActiveLabel")}
+              {activeHarnesses} / 5 {t("harnessesActiveLabel")}
             </span>
           </div>
           {proxyRunning && (

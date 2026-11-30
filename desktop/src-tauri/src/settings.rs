@@ -53,6 +53,12 @@ pub struct Settings {
     pub zcode_app_active_method: String, // "zcode_oauth" | "z_api" | "disabled"
     #[serde(default)]
     pub antigravity_active_session_id: Option<String>,
+    #[serde(default)]
+    pub hermes_active_account_id: Option<String>,
+    #[serde(default = "default_claude_method")]
+    pub hermes_active_method: String, // "zcode_oauth" | "z_api" | "custom_provider" | "claude_oauth" | "disabled"
+    #[serde(default)]
+    pub hermes_active_model: Option<String>,
 }
 
 impl Default for Settings {
@@ -85,6 +91,9 @@ impl Default for Settings {
             zcode_app_active_account_id: None,
             zcode_app_active_method: default_claude_method(),
             antigravity_active_session_id: None,
+            hermes_active_account_id: None,
+            hermes_active_method: default_claude_method(),
+            hermes_active_model: None,
         }
     }
 }

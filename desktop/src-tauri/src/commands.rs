@@ -17,6 +17,7 @@ use crate::harness::{
     self,
     antigravity::{self, AntigravityLiveState},
     claude_harness::{self, ClaudeLiveState, ClaudePaths},
+    hermes_harness::{self, HermesLiveState},
     openai_bridge::BridgeTarget,
     opencode::{self, OpenCodeLiveState, OpenCodePaths},
     zcode_harness::{self, ZCodeLiveState, ZCodePaths},
@@ -59,6 +60,7 @@ pub struct AppStateDto {
     pub opencode_live: OpenCodeLiveState,
     pub zcode_live: ZCodeLiveState,
     pub antigravity_live: AntigravityLiveState,
+    pub hermes_live: HermesLiveState,
     pub harness_oauth_running: bool,
     pub harness_oauth_target: Option<String>,
     pub versions: Versions,
@@ -175,13 +177,14 @@ fn save_vault_and_settings(state: &AppState) -> Result<(), String> {
 pub async fn get_app_state(app: AppHandle) -> Result<AppStateDto, String> {
     let state = app.state::<AppState>();
     let proxy_exe = state.paths.proxy_exe();
-    let (claude_live, opencode_live, zcode_live, antigravity_live, proxy_version) =
+    let (claude_live, opencode_live, zcode_live, antigravity_live, hermes_live, proxy_version) =
         tauri::async_runtime::spawn_blocking(move || {
             (
                 claude_harness::inspect_live(),
                 opencode::inspect_live(),
                 zcode_harness::inspect_live(),
                 antigravity::inspect_live(),
+                hermes_harness::inspect_live(),
                 claude::proxy_exe_version(&proxy_exe),
             )
         })
@@ -203,6 +206,7 @@ pub async fn get_app_state(app: AppHandle) -> Result<AppStateDto, String> {
         opencode_live,
         zcode_live,
         antigravity_live,
+        hermes_live,
         harness_oauth_running,
         harness_oauth_target,
         versions: Versions {
@@ -252,6 +256,9 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
             zcode_app_active_account_id,
             zcode_app_active_method,
             antigravity_active_session_id,
+            hermes_active_account_id,
+            hermes_active_method,
+            hermes_active_model,
         ) = (
             s.panel_port,
             s.panel_token.clone(),
@@ -265,6 +272,9 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
             s.zcode_app_active_account_id.clone(),
             s.zcode_app_active_method.clone(),
             s.antigravity_active_session_id.clone(),
+            s.hermes_active_account_id.clone(),
+            s.hermes_active_method.clone(),
+            s.hermes_active_model.clone(),
         );
         *s = new_settings;
         s.panel_port = panel_port;
@@ -279,6 +289,9 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
         s.zcode_app_active_account_id = zcode_app_active_account_id;
         s.zcode_app_active_method = zcode_app_active_method;
         s.antigravity_active_session_id = antigravity_active_session_id;
+        s.hermes_active_account_id = hermes_active_account_id;
+        s.hermes_active_method = hermes_active_method;
+        s.hermes_active_model = hermes_active_model;
         s.sync_autostart()?;
         s.save(&state.paths)?;
         s.clone()
@@ -582,12 +595,13 @@ pub async fn update_unified_account(
     };
 
     // Auto re-sync whichever harness currently has this account active.
-    let (active_in_opencode, active_in_claude, active_in_zcode) = {
+    let (active_in_opencode, active_in_claude, active_in_zcode, active_in_hermes) = {
         let s = state.settings.lock().unwrap();
         (
             s.opencode_active_session_id.as_deref() == Some(id.as_str()),
             s.claude_active_session_id.as_deref() == Some(id.as_str()),
             s.zcode_app_active_account_id.as_deref() == Some(id.as_str()),
+            s.hermes_active_account_id.as_deref() == Some(id.as_str()),
         )
     };
 
@@ -682,6 +696,26 @@ pub async fn update_unified_account(
         }
     }
 
+    if active_in_hermes && matches!(updated_rec.kind.as_str(), "custom_provider" | "z_api") {
+        let chosen = updated_rec
+            .default_model
+            .clone()
+            .or_else(|| updated_rec.models.first().map(|m| m.id.clone()));
+        if hermes_harness::activate_hermes_account(
+            &updated_rec,
+            &vault_key,
+            None,
+            None,
+            chosen.as_deref(),
+        )
+        .is_ok()
+        {
+            let mut s = state.settings.lock().unwrap();
+            s.hermes_active_model = chosen;
+            let _ = s.save(&state.paths);
+        }
+    }
+
     let settings = state.settings.lock().unwrap().clone();
     emit_proxy_state(&app);
     let res = state.vault.lock().unwrap().summaries(&settings);
@@ -706,7 +740,7 @@ pub async fn set_account_enabled(
     enabled: bool,
 ) -> Result<Vec<UnifiedAccountSummary>, String> {
     let state = app.state::<AppState>();
-    let (was_service, was_claude, was_opencode, was_zcode, was_agy) = {
+    let (was_service, was_claude, was_opencode, was_zcode, was_agy, was_hermes) = {
         let s = state.settings.lock().unwrap();
         let mut vault = state.vault.lock().unwrap();
         let rec = vault
@@ -720,6 +754,7 @@ pub async fn set_account_enabled(
             s.opencode_active_session_id.as_deref() == Some(id.as_str()),
             s.zcode_app_active_account_id.as_deref() == Some(id.as_str()),
             s.antigravity_active_session_id.as_deref() == Some(id.as_str()),
+            s.hermes_active_account_id.as_deref() == Some(id.as_str()),
         )
     };
 
@@ -742,6 +777,9 @@ pub async fn set_account_enabled(
         }
         if was_agy {
             let _ = disable_harness(app.clone(), "antigravity".into()).await;
+        }
+        if was_hermes {
+            let _ = disable_harness(app.clone(), "hermes".into()).await;
         }
     }
 
@@ -1009,6 +1047,14 @@ pub fn import_system_accounts(app: AppHandle) -> Result<ImportResultDto, String>
                         let _ = std::fs::remove_dir_all(&tmp_store);
                     }
                 }
+            }
+        }
+        // 6. Hermes Agent (`%LOCALAPPDATA%\hermes\.env` / `config.yaml`)
+        let hermes_imported = hermes_harness::import_hermes_into_vault(&mut vault, &vault_key);
+        if !hermes_imported.is_empty() {
+            total += hermes_imported.len();
+            for item in hermes_imported {
+                details.push(format!("Hermes: {item} içe aktarıldı"));
             }
         }
     }
@@ -1341,6 +1387,32 @@ pub async fn activate_for_harness(
             s.antigravity_active_session_id = Some(rec.id.clone());
             s.save(&state.paths)?;
         }
+        "hermes" => {
+            if !rec.supports("hermes") {
+                return Err(format!("{} hesabı Hermes Agent ile kullanılamaz", rec.name));
+            }
+            let zcode_info = if rec.kind == "zcode_oauth" {
+                Some(ensure_zcode_service_ready(&app, &rec.id).await?)
+            } else {
+                None
+            };
+            let chosen = clean_model
+                .clone()
+                .or_else(|| rec.default_model.clone())
+                .or_else(|| rec.models.first().map(|m| m.id.clone()));
+            hermes_harness::activate_hermes_account(
+                &rec,
+                &vault_key,
+                zcode_info.as_ref().map(|(e, _)| e.as_str()),
+                zcode_info.as_ref().map(|(_, k)| k.as_str()),
+                chosen.as_deref(),
+            )?;
+            let mut s = state.settings.lock().unwrap();
+            s.hermes_active_method = rec.kind.clone();
+            s.hermes_active_account_id = Some(rec.id.clone());
+            s.hermes_active_model = chosen;
+            s.save(&state.paths)?;
+        }
         other => return Err(format!("Bilinmeyen araç: {other}")),
     }
 
@@ -1413,6 +1485,14 @@ pub async fn disable_harness(app: AppHandle, harness: String) -> Result<(), Stri
             s.antigravity_active_session_id = None;
             s.save(&state.paths)?;
         }
+        "hermes" => {
+            hermes_harness::disable()?;
+            let mut s = state.settings.lock().unwrap();
+            s.hermes_active_method = "disabled".into();
+            s.hermes_active_account_id = None;
+            s.hermes_active_model = None;
+            s.save(&state.paths)?;
+        }
         other => return Err(format!("Bilinmeyen araç: {other}")),
     }
 
@@ -1440,6 +1520,7 @@ pub async fn launch_harness(
         "claude" => claude_harness::launch_claude_folder(&launches, &dir),
         "opencode" => opencode::launch_opencode_folder(&launches, &dir),
         "antigravity" => antigravity::launch_agy_folder(&launches, &dir),
+        "hermes" => hermes_harness::launch_hermes_folder(&launches, &dir),
         other => Err(format!("Bilinmeyen araç: {other}")),
     })
     .await

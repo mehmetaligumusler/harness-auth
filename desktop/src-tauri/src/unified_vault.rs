@@ -100,10 +100,10 @@ pub struct UnifiedAccountSummary {
 
 pub fn supported_harnesses_for_kind(kind: &str) -> Vec<String> {
     match kind {
-        "zcode_oauth" | "z_api" => vec!["claude".into(), "opencode".into(), "zcode".into()],
-        "claude_oauth" => vec!["claude".into()],
+        "zcode_oauth" | "z_api" => vec!["claude".into(), "opencode".into(), "zcode".into(), "hermes".into()],
+        "claude_oauth" => vec!["claude".into(), "hermes".into()],
         "antigravity_oauth" => vec!["antigravity".into()],
-        "custom_provider" => vec!["claude".into(), "opencode".into()],
+        "custom_provider" => vec!["claude".into(), "opencode".into(), "hermes".into()],
         _ => Vec::new(),
     }
 }
@@ -134,6 +134,11 @@ impl UnifiedAccount {
         }
         if settings.antigravity_active_session_id.as_deref() == Some(self.id.as_str()) {
             active_in.push("antigravity".to_string());
+        }
+        if settings.hermes_active_account_id.as_deref() == Some(self.id.as_str())
+            && settings.hermes_active_method != "disabled"
+        {
+            active_in.push("hermes".to_string());
         }
 
         UnifiedAccountSummary {
@@ -502,6 +507,17 @@ impl UnifiedVault {
             .unwrap_or(false)
         {
             settings.antigravity_active_session_id = None;
+            changed = true;
+        }
+        if settings
+            .hermes_active_account_id
+            .as_deref()
+            .map(|id| !valid.contains(id))
+            .unwrap_or(false)
+        {
+            settings.hermes_active_account_id = None;
+            settings.hermes_active_method = "disabled".into();
+            settings.hermes_active_model = None;
             changed = true;
         }
         changed

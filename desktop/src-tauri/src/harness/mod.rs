@@ -7,6 +7,7 @@
 
 pub mod antigravity;
 pub mod claude_harness;
+pub mod hermes_harness;
 pub mod openai_bridge;
 pub mod opencode;
 pub mod zcode_harness;
