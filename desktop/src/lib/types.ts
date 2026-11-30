@@ -9,7 +9,8 @@ export type AccountKind =
   | "z_api"
   | "claude_oauth"
   | "antigravity_oauth"
-  | "custom_provider";
+  | "custom_provider"
+  | "provider_api";
 export type HarnessId = "claude" | "opencode" | "zcode" | "antigravity" | "hermes";
 
 export interface CustomModelDef {
@@ -155,6 +156,7 @@ export interface HermesLiveState {
   activeMethod: string | null;
   apiKeyMasked: string | null;
   hasApiKey: boolean;
+  gatewayAutostartReady: boolean;
 }
 
 export interface ProxyStatus {

@@ -104,12 +104,16 @@ pub fn supported_harnesses_for_kind(kind: &str) -> Vec<String> {
         "claude_oauth" => vec!["claude".into(), "hermes".into()],
         "antigravity_oauth" => vec!["antigravity".into()],
         "custom_provider" => vec!["claude".into(), "opencode".into(), "hermes".into()],
+        "provider_api" => vec!["hermes".into(), "opencode".into(), "claude".into()],
         _ => Vec::new(),
     }
 }
 
 impl UnifiedAccount {
     pub fn supports(&self, harness_name: &str) -> bool {
+        if self.kind == "provider_api" && harness_name == "claude" {
+            return self.provider == "anthropic";
+        }
         supported_harnesses_for_kind(&self.kind)
             .iter()
             .any(|h| h == harness_name)
@@ -270,6 +274,71 @@ impl UnifiedAccount {
         };
 
         Self::from_zcode_credential(name, "z_api", &cred, Some(resolved_base), vault_key)
+    }
+
+    pub fn from_provider_api(
+        name: &str,
+        provider: &str,
+        api_key: &str,
+        default_model: Option<String>,
+        base_url: Option<String>,
+        vault_key: &[u8; 32],
+    ) -> Result<Self, String> {
+        let key = api_key.trim();
+        if key.is_empty() {
+            return Err("API anahtarı boş olamaz".into());
+        }
+        let prov = match provider.trim().to_ascii_lowercase().as_str() {
+            "anthropic" => "anthropic",
+            "google" | "gemini" => "google",
+            "openai" | "openai-api" => "openai",
+            "openrouter" => "openrouter",
+            "deepseek" => "deepseek",
+            "xai" => "xai",
+            "nvidia" => "nvidia",
+            other => return Err(format!("Desteklenmeyen sağlayıcı: {other}")),
+        };
+        let clean_name = name.trim();
+        let display_name = if clean_name.is_empty() {
+            format!("{prov} API")
+        } else {
+            clean_name.to_string()
+        };
+        let clean_model = default_model
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty());
+        let clean_base = base_url
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty());
+
+        let payload = json!({
+            "provider": prov,
+            "apiKey": key,
+            "baseUrl": clean_base,
+            "createdAt": chrono::Utc::now().to_rfc3339(),
+        });
+        let encrypted = crypto::seal(vault_key, &serde_json::to_string(&payload).map_err(|e| e.to_string())?)?;
+
+        Ok(Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: display_name,
+            kind: "provider_api".into(),
+            provider: prov.into(),
+            enabled: true,
+            key_hint: crate::harness::mask_secret(key),
+            user_hint: clean_model.clone(),
+            base_url: clean_base,
+            package: None,
+            default_plan: None,
+            default_model: clean_model,
+            models: Vec::new(),
+            has_jwt: false,
+            has_secret: true,
+            expires_at: None,
+            created_at: chrono::Utc::now().timestamp_millis(),
+            last_used_at: None,
+            encrypted,
+        })
     }
 
     pub fn from_custom_provider(

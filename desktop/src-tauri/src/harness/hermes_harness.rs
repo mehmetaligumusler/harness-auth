@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +65,7 @@ pub struct HermesLiveState {
     pub active_method: Option<String>,
     pub api_key_masked: Option<String>,
     pub has_api_key: bool,
+    pub gateway_autostart_ready: bool,
 }
 
 pub fn detect_hermes_cli() -> CliInfo {
@@ -326,11 +328,30 @@ pub fn inspect_live_at(paths: &HermesPaths, cli: CliInfo) -> HermesLiveState {
         let key = first_nonempty_env(&env_map, &candidates);
         (key.map(|_| "zcode_oauth".to_string()), key)
     } else if provider == "anthropic" || base_url.contains("anthropic.com") {
-        let key = first_nonempty_env(
-            &env_map,
-            &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN"],
-        );
-        (key.map(|_| "claude_oauth".to_string()), key)
+        if let Some(oauth_tok) = first_nonempty_env(&env_map, &["CLAUDE_CODE_OAUTH_TOKEN"]) {
+            (Some("claude_oauth".to_string()), Some(oauth_tok))
+        } else {
+            let api_key = first_nonempty_env(&env_map, &["ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN"]);
+            (api_key.map(|_| "provider_api".to_string()), api_key)
+        }
+    } else if base_url.contains("generativelanguage.googleapis.com") {
+        let key = first_nonempty_env(&env_map, &["GEMINI_API_KEY", "GOOGLE_API_KEY"]);
+        (key.map(|_| "provider_api".to_string()), key)
+    } else if provider == "openai-api" {
+        let key = first_nonempty_env(&env_map, &["OPENAI_API_KEY"]);
+        (key.map(|_| "provider_api".to_string()), key)
+    } else if provider == "openrouter" {
+        let key = first_nonempty_env(&env_map, &["OPENROUTER_API_KEY"]);
+        (key.map(|_| "provider_api".to_string()), key)
+    } else if provider == "deepseek" {
+        let key = first_nonempty_env(&env_map, &["DEEPSEEK_API_KEY"]);
+        (key.map(|_| "provider_api".to_string()), key)
+    } else if provider == "xai" {
+        let key = first_nonempty_env(&env_map, &["XAI_API_KEY"]);
+        (key.map(|_| "provider_api".to_string()), key)
+    } else if provider == "nvidia" {
+        let key = first_nonempty_env(&env_map, &["NVIDIA_API_KEY"]);
+        (key.map(|_| "provider_api".to_string()), key)
     } else if provider == "custom" || !base_url.is_empty() {
         let mut candidates: Vec<&str> = Vec::new();
         if !key_env.is_empty() {
@@ -352,6 +373,11 @@ pub fn inspect_live_at(paths: &HermesPaths, cli: CliInfo) -> HermesLiveState {
 
     let has_api_key = resolved_key.is_some();
     let api_key_masked = resolved_key.map(mask_secret);
+    let gateway_autostart_ready = paths
+        .home
+        .join("gateway-service")
+        .join("Hermes_Gateway.vbs")
+        .is_file();
 
     HermesLiveState {
         cli,
@@ -366,6 +392,7 @@ pub fn inspect_live_at(paths: &HermesPaths, cli: CliInfo) -> HermesLiveState {
         active_method,
         api_key_masked,
         has_api_key,
+        gateway_autostart_ready,
     }
 }
 
@@ -523,12 +550,129 @@ pub fn activate_hermes_account_at(
                 &existing_env,
                 &[
                     ("CLAUDE_CODE_OAUTH_TOKEN", Some(token.as_str())),
+                    ("ANTHROPIC_API_KEY", None),
                     ("ANTHROPIC_BASE_URL", None),
                     ("HARNESSAUTH_ZCODE_KEY", None),
                     ("HARNESSAUTH_CUSTOM_KEY", None),
                 ],
             );
             (yaml, env)
+        }
+        "provider_api" => {
+            let api_key = account.extract_api_key(vault_key)?;
+            let api_key = api_key.trim();
+            if api_key.is_empty() {
+                return Err("Sağlayıcı API anahtarı boş.".to_string());
+            }
+            match account.provider.as_str() {
+                "anthropic" => {
+                    let model = requested_model.unwrap_or("claude-sonnet-4-6");
+                    let yaml = patch_hermes_model_yaml(&existing_yaml, model, "anthropic", None, None);
+                    let env = upsert_env_keys(
+                        &existing_env,
+                        &[
+                            ("ANTHROPIC_API_KEY", Some(api_key)),
+                            ("ANTHROPIC_BASE_URL", None),
+                            ("CLAUDE_CODE_OAUTH_TOKEN", None),
+                            ("HARNESSAUTH_ZCODE_KEY", None),
+                            ("HARNESSAUTH_CUSTOM_KEY", None),
+                        ],
+                    );
+                    (yaml, env)
+                }
+                "google" => {
+                    let model = requested_model.unwrap_or("gemini-2.5-pro");
+                    let base = account
+                        .base_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("https://generativelanguage.googleapis.com/v1beta/openai/");
+                    let yaml = patch_hermes_model_yaml(
+                        &existing_yaml,
+                        model,
+                        "custom",
+                        Some(base),
+                        Some("GEMINI_API_KEY"),
+                    );
+                    let env = upsert_env_keys(
+                        &existing_env,
+                        &[
+                            ("GEMINI_API_KEY", Some(api_key)),
+                            ("GOOGLE_API_KEY", Some(api_key)),
+                            ("HARNESSAUTH_ZCODE_KEY", None),
+                            ("HARNESSAUTH_CUSTOM_KEY", None),
+                        ],
+                    );
+                    (yaml, env)
+                }
+                "openai" => {
+                    let model = requested_model.unwrap_or("gpt-5.4");
+                    let yaml = patch_hermes_model_yaml(&existing_yaml, model, "openai-api", None, None);
+                    let env = upsert_env_keys(
+                        &existing_env,
+                        &[
+                            ("OPENAI_API_KEY", Some(api_key)),
+                            ("HARNESSAUTH_ZCODE_KEY", None),
+                            ("HARNESSAUTH_CUSTOM_KEY", None),
+                        ],
+                    );
+                    (yaml, env)
+                }
+                "openrouter" => {
+                    let model = requested_model.unwrap_or("anthropic/claude-sonnet-4");
+                    let yaml = patch_hermes_model_yaml(&existing_yaml, model, "openrouter", None, None);
+                    let env = upsert_env_keys(
+                        &existing_env,
+                        &[
+                            ("OPENROUTER_API_KEY", Some(api_key)),
+                            ("HARNESSAUTH_ZCODE_KEY", None),
+                            ("HARNESSAUTH_CUSTOM_KEY", None),
+                        ],
+                    );
+                    (yaml, env)
+                }
+                "deepseek" => {
+                    let model = requested_model.unwrap_or("deepseek-chat");
+                    let yaml = patch_hermes_model_yaml(&existing_yaml, model, "deepseek", None, None);
+                    let env = upsert_env_keys(
+                        &existing_env,
+                        &[
+                            ("DEEPSEEK_API_KEY", Some(api_key)),
+                            ("HARNESSAUTH_ZCODE_KEY", None),
+                            ("HARNESSAUTH_CUSTOM_KEY", None),
+                        ],
+                    );
+                    (yaml, env)
+                }
+                "xai" => {
+                    let model = requested_model.unwrap_or("grok-4");
+                    let yaml = patch_hermes_model_yaml(&existing_yaml, model, "xai", None, None);
+                    let env = upsert_env_keys(
+                        &existing_env,
+                        &[
+                            ("XAI_API_KEY", Some(api_key)),
+                            ("HARNESSAUTH_ZCODE_KEY", None),
+                            ("HARNESSAUTH_CUSTOM_KEY", None),
+                        ],
+                    );
+                    (yaml, env)
+                }
+                "nvidia" => {
+                    let model = requested_model.unwrap_or("meta/llama-3.3-70b-instruct");
+                    let yaml = patch_hermes_model_yaml(&existing_yaml, model, "nvidia", None, None);
+                    let env = upsert_env_keys(
+                        &existing_env,
+                        &[
+                            ("NVIDIA_API_KEY", Some(api_key)),
+                            ("HARNESSAUTH_ZCODE_KEY", None),
+                            ("HARNESSAUTH_CUSTOM_KEY", None),
+                        ],
+                    );
+                    (yaml, env)
+                }
+                other => return Err(format!("Hermes için desteklenmeyen sağlayıcı: {other}")),
+            }
         }
         other => {
             return Err(format!("Hermes için desteklenmeyen hesap türü: {other}"));
@@ -557,6 +701,15 @@ pub fn disable_at(paths: &HermesPaths) -> Result<(), String> {
             ("HARNESSAUTH_ZCODE_KEY", None),
             ("HARNESSAUTH_CUSTOM_KEY", None),
             ("CLAUDE_CODE_OAUTH_TOKEN", None),
+            ("ANTHROPIC_API_KEY", None),
+            ("ANTHROPIC_BASE_URL", None),
+            ("GEMINI_API_KEY", None),
+            ("GOOGLE_API_KEY", None),
+            ("OPENAI_API_KEY", None),
+            ("OPENROUTER_API_KEY", None),
+            ("DEEPSEEK_API_KEY", None),
+            ("XAI_API_KEY", None),
+            ("NVIDIA_API_KEY", None),
         ],
     );
     atomic_write(&paths.env_file, &next_env)
@@ -603,6 +756,44 @@ pub fn import_hermes_into_vault(vault: &mut UnifiedVault, vault_key: &[u8; 32]) 
 
 pub fn launch_hermes_folder(launches_dir: &Path, folder: &Path) -> Result<(), String> {
     launch_in_terminal(launches_dir, "Hermes Agent", folder, &[], "hermes", true).map(|_| ())
+}
+
+pub fn restart_hermes_gateway() -> Result<(), String> {
+    let mut cmd = Command::new("cmd.exe");
+    cmd.args(["/d", "/c", "hermes", "gateway", "restart"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+
+    let vbs = HermesPaths::live()
+        .home
+        .join("gateway-service")
+        .join("Hermes_Gateway.vbs");
+    if vbs.is_file() {
+        let mut wscript = Command::new("wscript.exe");
+        wscript.args(["//B", "//Nologo"]).arg(&vbs);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            wscript.creation_flags(0x0800_0000);
+        }
+        wscript
+            .spawn()
+            .map_err(|e| format!("Hermes Gateway başlatılamadı: {e}"))?;
+        return Ok(());
+    }
+
+    Err("Hermes Gateway yeniden başlatılamadı (`hermes gateway restart` başarısız)".into())
 }
 
 #[cfg(test)]
@@ -714,6 +905,53 @@ agent:
         let env_after = fs::read_to_string(&paths.env_file).unwrap();
         assert!(env_after.contains("FIRECRAWL_API_KEY=keep-me"));
         assert!(!env_after.contains("HARNESSAUTH_CUSTOM_KEY"));
+
+        let _ = fs::remove_dir_all(&paths.home);
+    }
+
+    #[test]
+    fn activate_provider_api_google_and_anthropic_preserves_telegram() {
+        let key = test_key();
+        let paths = temp_hermes_paths("provider_api");
+        fs::write(
+            &paths.env_file,
+            "TELEGRAM_BOT_TOKEN=tg-123456\nFIRECRAWL_API_KEY=fc-keep\n",
+        )
+        .unwrap();
+
+        let google = UnifiedAccount::from_provider_api(
+            "Google Gemini",
+            "google",
+            "AIzaSy-test-key-9876",
+            Some("gemini-2.5-pro".into()),
+            None,
+            &key,
+        )
+        .unwrap();
+        let st_google = activate_hermes_account_at(&paths, &google, &key, None, None, None).unwrap();
+        assert_eq!(st_google.active_method.as_deref(), Some("provider_api"));
+        assert_eq!(st_google.model_default.as_deref(), Some("gemini-2.5-pro"));
+        assert_eq!(st_google.key_env_name.as_deref(), Some("GEMINI_API_KEY"));
+
+        let anth = UnifiedAccount::from_provider_api(
+            "Anthropic API",
+            "anthropic",
+            "sk-ant-api03-test-5555",
+            Some("claude-sonnet-4-6".into()),
+            None,
+            &key,
+        )
+        .unwrap();
+        let st_anth = activate_hermes_account_at(&paths, &anth, &key, None, None, None).unwrap();
+        assert_eq!(st_anth.active_method.as_deref(), Some("provider_api"));
+        assert_eq!(st_anth.model_provider.as_deref(), Some("anthropic"));
+
+        disable_at(&paths).unwrap();
+        let env_after = fs::read_to_string(&paths.env_file).unwrap();
+        assert!(env_after.contains("TELEGRAM_BOT_TOKEN=tg-123456"));
+        assert!(env_after.contains("FIRECRAWL_API_KEY=fc-keep"));
+        assert!(!env_after.contains("ANTHROPIC_API_KEY"));
+        assert!(!env_after.contains("GEMINI_API_KEY"));
 
         let _ = fs::remove_dir_all(&paths.home);
     }

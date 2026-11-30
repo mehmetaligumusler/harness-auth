@@ -42,6 +42,7 @@ fn main() {
             commands::push_recent_folder,
             // Centralized Vault
             commands::add_z_api_account,
+            commands::add_provider_api_account,
             commands::add_custom_provider,
             commands::update_unified_account,
             commands::set_account_enabled,
@@ -61,6 +62,7 @@ fn main() {
             commands::activate_for_harness,
             commands::disable_harness,
             commands::launch_harness,
+            commands::restart_hermes_gateway,
             commands::opencode_set_live_model,
             commands::opencode_upsert_live_provider,
             commands::opencode_remove_live_provider,

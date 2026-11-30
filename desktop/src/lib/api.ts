@@ -35,6 +35,14 @@ export const api = {
     baseUrl?: string;
   }) => invoke<UnifiedAccountSummary[]>("add_z_api_account", p),
 
+  addProviderApiAccount: (p: {
+    name: string;
+    provider: string;
+    apiKey: string;
+    defaultModel?: string;
+    baseUrl?: string;
+  }) => invoke<UnifiedAccountSummary[]>("add_provider_api_account", p),
+
   addCustomProvider: (p: {
     name: string;
     providerSlug: string;
@@ -93,6 +101,7 @@ export const api = {
     invoke<void>("disable_harness", { harness }),
   launchHarness: (harness: HarnessId, folder?: string) =>
     invoke<void>("launch_harness", { harness, folder }),
+  restartHermesGateway: () => invoke<void>("restart_hermes_gateway"),
 
   // OpenCode live `opencode.jsonc` provider/model controls
   opencodeSetLiveModel: (modelRef: string) =>

@@ -40,10 +40,14 @@ const KIND_LABEL: Record<AccountKind, string> = {
   z_api: "Z.AI API",
   zcode_oauth: "ZCode OAuth",
   antigravity_oauth: "Antigravity",
+  provider_api: "Sağlayıcı API",
 };
 
 function modelsForAccount(acc: UnifiedAccountSummary | undefined): string[] {
   if (!acc) return [];
+  if (acc.kind === "provider_api") {
+    return acc.defaultModel ? [acc.defaultModel] : [];
+  }
   if (acc.kind === "custom_provider") {
     const ids = acc.models.map((m) => m.id);
     if (acc.defaultModel && !ids.includes(acc.defaultModel)) ids.unshift(acc.defaultModel);
@@ -382,6 +386,7 @@ export function HarnessesPage() {
   const state = useApp((s) => s.state);
   const importSystemAccounts = useApp((s) => s.importSystemAccounts);
   const captureAgyOAuth = useApp((s) => s.captureAgyOAuth);
+  const restartHermesGateway = useApp((s) => s.restartHermesGateway);
   const busy = useApp((s) => s.busy);
 
   if (!state) {
@@ -652,9 +657,9 @@ export function HarnessesPage() {
         <HarnessQuickCard
           harness="hermes"
           title="Hermes Agent"
-          subtitle="config.yaml & .env — ZCode OAuth, Z.AI API, Özel Model veya Claude"
+          subtitle="config.yaml & .env — ZCode OAuth, Z.AI, Sağlayıcı API veya Özel Model"
           icon={<Bot className="h-5 w-5" />}
-          defaultAddKind="custom_provider"
+          defaultAddKind="provider_api"
           cliBadge={
             <Badge variant={state.hermesLive.cli.found ? "success" : "secondary"}>
               {state.hermesLive.cli.found ? t("cliInstalled") : t("cliMissing")}
@@ -675,17 +680,26 @@ export function HarnessesPage() {
                 ? "Z.AI API (Canlı)"
                 : state.hermesLive.activeMethod === "zcode_oauth"
                   ? "ZCode Proxy (Canlı)"
-                  : state.hermesLive.activeMethod === "custom_provider"
-                    ? "Özel Model (Canlı)"
-                    : state.hermesLive.activeMethod === "claude_oauth"
-                      ? "Claude OAuth (Canlı)"
-                      : t("disabled")}
+                  : state.hermesLive.activeMethod === "provider_api"
+                    ? "Sağlayıcı API (Canlı)"
+                    : state.hermesLive.activeMethod === "custom_provider"
+                      ? "Özel Model (Canlı)"
+                      : state.hermesLive.activeMethod === "claude_oauth"
+                        ? "Claude OAuth (Canlı)"
+                        : t("disabled")}
             </Badge>
           }
           statusHint={
-            state.hermesLive.modelDefault
-              ? `${state.hermesLive.modelProvider ?? "model"} · ${state.hermesLive.modelDefault}`
-              : state.hermesLive.configPath
+            [
+              state.hermesLive.modelDefault
+                ? `${state.hermesLive.modelProvider ?? "model"} · ${state.hermesLive.modelDefault}`
+                : state.hermesLive.configPath,
+              state.hermesLive.gatewayAutostartReady
+                ? "Telegram Gateway (Otomatik)"
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
           }
           compatibleAccounts={compat("hermes")}
           activeAccountId={effectiveHermesActiveId}
@@ -693,6 +707,16 @@ export function HarnessesPage() {
             state.settings.hermesActiveModel ?? state.hermesLive.modelDefault
           }
           canLaunchFolder
+          extraAction={
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!!busy["hermes:gateway"]}
+              onClick={() => void restartHermesGateway()}
+            >
+              Gateway Yeniden Başlat
+            </Button>
+          }
         />
       </div>
     </>

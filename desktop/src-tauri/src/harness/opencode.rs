@@ -709,8 +709,83 @@ pub fn apply_unified_account_at(
                 if write_default { model } else { None },
             )
         }
+        "provider_api" => {
+            let api_key = account.extract_api_key(vault_key)?;
+            upsert_opencode_auth_api_key_at(&paths.auth_json, &account.provider, Some(&api_key))?;
+            if write_default {
+                let model = chosen_model
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(account.default_model.as_deref())
+                    .unwrap_or(match account.provider.as_str() {
+                        "anthropic" => "claude-sonnet-4-6",
+                        "google" => "gemini-2.5-pro",
+                        "openai" => "gpt-5.4",
+                        "openrouter" => "anthropic/claude-sonnet-4",
+                        "deepseek" => "deepseek-chat",
+                        "xai" => "grok-4",
+                        "nvidia" => "meta/llama-3.3-70b-instruct",
+                        _ => "default",
+                    });
+                let full_model = if model.contains('/') {
+                    model.to_string()
+                } else {
+                    format!("{}/{}", account.provider, model)
+                };
+                set_opencode_default_model_in(paths, &full_model)?;
+            }
+            Ok(())
+        }
         other => Err(format!("OpenCode bu hesap türünü desteklemiyor: {other}")),
     }
+}
+
+pub fn upsert_opencode_auth_api_key_at(
+    auth_path: &Path,
+    provider: &str,
+    api_key: Option<&str>,
+) -> Result<(), String> {
+    let mut map: Map<String, Value> = if auth_path.is_file() {
+        read_json_object(auth_path)
+    } else {
+        Map::new()
+    };
+    let prov = provider.trim();
+    if prov.is_empty() {
+        return Err("Sağlayıcı adı boş olamaz".into());
+    }
+    match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(key) => {
+            map.insert(
+                prov.to_string(),
+                json!({
+                    "type": "api",
+                    "key": key,
+                }),
+            );
+        }
+        None => {
+            map.remove(prov);
+        }
+    }
+    let json_text = serde_json::to_string_pretty(&Value::Object(map))
+        .map_err(|e| format!("auth.json serileştirilemedi: {e}"))?;
+    atomic_write(auth_path, &json_text)
+}
+
+fn set_opencode_default_model_in(paths: &OpenCodePaths, full_model: &str) -> Result<(), String> {
+    let cfg_path = paths.active_config_path();
+    let mut root = if cfg_path.is_file() {
+        read_config_object(&cfg_path)?
+    } else {
+        let mut m = Map::new();
+        m.insert("$schema".into(), json!("https://opencode.ai/config.json"));
+        m
+    };
+    root.insert("model".into(), json!(full_model));
+    let out = serde_json::to_string_pretty(&Value::Object(root))
+        .map_err(|e| format!("opencode.jsonc serileştirilemedi: {e}"))?;
+    atomic_write(&cfg_path, &out)
 }
 
 pub fn remove_unified_account_at(
@@ -869,5 +944,34 @@ mod tests {
         assert!(after.providers.iter().any(|p| p.id == "local-ollama"));
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn upsert_auth_json_preserves_existing_oauth_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "harnessauth_opencode_auth_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth_path = dir.join("auth.json");
+        std::fs::write(
+            &auth_path,
+            r#"{"openai":{"type":"oauth","refresh":"r1","access":"a1","expires":12345}}"#,
+        )
+        .unwrap();
+
+        upsert_opencode_auth_api_key_at(&auth_path, "google", Some("AIza-test-123")).unwrap();
+        let obj = read_json_object(&auth_path);
+        assert_eq!(obj["openai"]["type"], "oauth");
+        assert_eq!(obj["google"]["type"], "api");
+        assert_eq!(obj["google"]["key"], "AIza-test-123");
+
+        upsert_opencode_auth_api_key_at(&auth_path, "google", None).unwrap();
+        let obj2 = read_json_object(&auth_path);
+        assert_eq!(obj2["openai"]["type"], "oauth");
+        assert!(!obj2.contains_key("google"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

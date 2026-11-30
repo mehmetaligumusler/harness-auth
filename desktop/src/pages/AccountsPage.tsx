@@ -46,7 +46,18 @@ const KIND_BADGE: Record<AccountKind, string> = {
   claude_oauth: "Claude OAuth",
   antigravity_oauth: "Antigravity OAuth",
   custom_provider: "Özel Model",
+  provider_api: "Sağlayıcı API",
 };
+
+const PROVIDER_API_OPTIONS: { id: string; label: string; defaultModel: string }[] = [
+  { id: "google", label: "Google Gemini", defaultModel: "gemini-2.5-pro" },
+  { id: "anthropic", label: "Anthropic", defaultModel: "claude-sonnet-4-6" },
+  { id: "openai", label: "OpenAI", defaultModel: "gpt-5.4" },
+  { id: "openrouter", label: "OpenRouter", defaultModel: "anthropic/claude-sonnet-4" },
+  { id: "deepseek", label: "DeepSeek", defaultModel: "deepseek-chat" },
+  { id: "xai", label: "xAI (Grok)", defaultModel: "grok-4" },
+  { id: "nvidia", label: "NVIDIA NIM", defaultModel: "meta/llama-3.3-70b-instruct" },
+];
 
 const HARNESS_LABELS: Record<string, string> = {
   claude: "Claude",
@@ -77,6 +88,7 @@ export function AccountsPage() {
   const startAgyOAuth = useApp((s) => s.startAgyOAuth);
   const captureAgyOAuth = useApp((s) => s.captureAgyOAuth);
   const cancelHarnessOAuth = useApp((s) => s.cancelHarnessOAuth);
+  const addProviderApiAccount = useApp((s) => s.addProviderApiAccount);
 
   const [filter, setFilter] = React.useState<"all" | AccountKind>("all");
   const [search, setSearch] = React.useState("");
@@ -122,6 +134,12 @@ export function AccountsPage() {
     { id: "", name: "", contextLimit: 32768, outputLimit: 4096 },
   ]);
 
+  // Provider API form (`Google / Anthropic / OpenAI / OpenRouter / ...`)
+  const [paProv, setPaProv] = React.useState("google");
+  const [paName, setPaName] = React.useState("");
+  const [paKey, setPaKey] = React.useState("");
+  const [paModel, setPaModel] = React.useState("gemini-2.5-pro");
+
   // Edit & Delete
   const [editTarget, setEditTarget] = React.useState<UnifiedAccountSummary | null>(null);
   const [edName, setEdName] = React.useState("");
@@ -148,7 +166,11 @@ export function AccountsPage() {
         ? acc.models
         : [{ id: "", name: "", contextLimit: 32768, outputLimit: 4096 }],
     );
-    if (acc.kind === "z_api" || acc.kind === "custom_provider") {
+    if (
+      acc.kind === "z_api" ||
+      acc.kind === "custom_provider" ||
+      acc.kind === "provider_api"
+    ) {
       void api
         .getAccountSecret(acc.id)
         .then((sec) => setEdKey(sec))
@@ -492,6 +514,7 @@ export function AccountsPage() {
           <TabsList className="w-full flex-wrap h-auto gap-1 justify-start">
             <TabsTrigger value="claude_oauth">Claude OAuth</TabsTrigger>
             <TabsTrigger value="custom_provider">Özel Model / API</TabsTrigger>
+            <TabsTrigger value="provider_api">Sağlayıcı API</TabsTrigger>
             <TabsTrigger value="antigravity_oauth">Antigravity OAuth</TabsTrigger>
             <TabsTrigger value="z_api">Z.AI API Key</TabsTrigger>
             <TabsTrigger value="zcode_oauth">ZCode OAuth</TabsTrigger>
@@ -820,6 +843,76 @@ export function AccountsPage() {
               </Button>
             </div>
           </TabsContent>
+
+          {/* 6. Built-in Provider API (Google / Anthropic / OpenAI / ...) */}
+          <TabsContent value="provider_api" className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>Sağlayıcı</Label>
+                <Select
+                  value={paProv}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPaProv(next);
+                    const def = PROVIDER_API_OPTIONS.find((o) => o.id === next);
+                    if (def) setPaModel(def.defaultModel);
+                  }}
+                >
+                  {PROVIDER_API_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>Hesap Adı (isteğe bağlı)</Label>
+                <Input
+                  value={paName}
+                  onChange={(e) => setPaName(e.target.value)}
+                  placeholder="Örn: Google Gemini Kişisel"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>API Anahtarı</Label>
+              <Input
+                type="password"
+                className="font-mono text-xs"
+                value={paKey}
+                onChange={(e) => setPaKey(e.target.value)}
+                placeholder="AIza... / sk-ant-... / sk-..."
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Varsayılan Model</Label>
+              <Input
+                className="font-mono text-xs"
+                value={paModel}
+                onChange={(e) => setPaModel(e.target.value)}
+                placeholder="gemini-2.5-pro"
+              />
+            </div>
+            <div className="flex justify-end">
+              <Button
+                disabled={!paKey.trim() || !!busy["vault"]}
+                onClick={async () => {
+                  const chosen = PROVIDER_API_OPTIONS.find((o) => o.id === paProv);
+                  await addProviderApiAccount({
+                    name: paName.trim() || `${chosen?.label ?? paProv} API`,
+                    provider: paProv,
+                    apiKey: paKey.trim(),
+                    defaultModel: paModel.trim() || undefined,
+                  });
+                  setAddOpen(false);
+                  setPaName("");
+                  setPaKey("");
+                }}
+              >
+                Sağlayıcı API Ekle
+              </Button>
+            </div>
+          </TabsContent>
         </Tabs>
       </Dialog>
 
@@ -845,7 +938,9 @@ export function AccountsPage() {
               <Input value={edName} onChange={(e) => setEdName(e.target.value)} />
             </div>
 
-            {(editTarget.kind === "z_api" || editTarget.kind === "custom_provider") && (
+            {(editTarget.kind === "z_api" ||
+              editTarget.kind === "custom_provider" ||
+              editTarget.kind === "provider_api") && (
               <>
                 <div className="space-y-1">
                   <Label>Base URL</Label>
@@ -896,7 +991,9 @@ export function AccountsPage() {
               </div>
             )}
 
-            {(editTarget.kind === "zcode_oauth" || editTarget.kind === "z_api") && (
+            {(editTarget.kind === "zcode_oauth" ||
+              editTarget.kind === "z_api" ||
+              editTarget.kind === "provider_api") && (
               <div className="space-y-1">
                 <Label>Varsayılan Model</Label>
                 <Input

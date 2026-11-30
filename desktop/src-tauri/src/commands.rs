@@ -334,6 +334,48 @@ pub fn push_recent_folder(app: AppHandle, folder: String) -> Result<(), String> 
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
+pub fn add_provider_api_account(
+    app: AppHandle,
+    name: String,
+    provider: String,
+    api_key: String,
+    default_model: Option<String>,
+    base_url: Option<String>,
+) -> Result<Vec<UnifiedAccountSummary>, String> {
+    let key = api_key.trim().to_string();
+    if key.len() < 8 {
+        return Err("API Key çok kısa".into());
+    }
+    if let Some(u) = base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !u.starts_with("http://") && !u.starts_with("https://") {
+            return Err("Base URL http:// veya https:// ile başlamalı".into());
+        }
+    }
+
+    let state = app.state::<AppState>();
+    let vault_key = state.vault_key();
+    let rec = UnifiedAccount::from_provider_api(
+        &name,
+        &provider,
+        &key,
+        default_model,
+        base_url,
+        &vault_key,
+    )?;
+
+    {
+        let mut vault = state.vault.lock().unwrap();
+        vault.accounts.push(rec);
+        vault.save(&state.paths.unified_vault_file())?;
+    }
+
+    let settings = state.settings.lock().unwrap().clone();
+    emit_proxy_state(&app);
+    let res = state.vault.lock().unwrap().summaries(&settings);
+    Ok(res)
+}
+
+#[tauri::command]
 pub fn add_z_api_account(
     app: AppHandle,
     name: String,
@@ -605,7 +647,7 @@ pub async fn update_unified_account(
         )
     };
 
-    if matches!(updated_rec.kind.as_str(), "custom_provider" | "z_api") {
+    if matches!(updated_rec.kind.as_str(), "custom_provider" | "z_api" | "provider_api") {
         if let Ok(oc_paths) = OpenCodePaths::live() {
             let slug = opencode::provider_slug_for_account(&updated_rec);
             let live_oc = opencode::inspect_live_at(&oc_paths);
@@ -632,14 +674,25 @@ pub async fn update_unified_account(
         }
     }
 
-    if active_in_claude && matches!(updated_rec.kind.as_str(), "custom_provider" | "z_api") {
+    if active_in_claude
+        && (matches!(updated_rec.kind.as_str(), "custom_provider" | "z_api")
+            || (updated_rec.kind == "provider_api" && updated_rec.provider == "anthropic"))
+    {
         if let Ok(cl_paths) = ClaudePaths::live() {
             let api_key = updated_rec.extract_api_key(&vault_key).unwrap_or_default();
             let chosen_model = updated_rec
                 .default_model
                 .clone()
                 .or_else(|| updated_rec.models.first().map(|m| m.id.clone()));
-            if updated_rec.kind == "z_api" {
+            if updated_rec.kind == "provider_api" {
+                let eff = chosen_model.as_deref().unwrap_or("claude-sonnet-4-6");
+                let _ = claude_harness::apply_env_bridge_at(
+                    &cl_paths,
+                    "https://api.anthropic.com",
+                    &api_key,
+                    Some(eff),
+                );
+            } else if updated_rec.kind == "z_api" {
                 if let Ok(base) = claude_harness::resolve_z_api_base(
                     &updated_rec.provider,
                     updated_rec.base_url.as_deref(),
@@ -696,7 +749,12 @@ pub async fn update_unified_account(
         }
     }
 
-    if active_in_hermes && matches!(updated_rec.kind.as_str(), "custom_provider" | "z_api") {
+    if active_in_hermes
+        && matches!(
+            updated_rec.kind.as_str(),
+            "custom_provider" | "z_api" | "provider_api"
+        )
+    {
         let chosen = updated_rec
             .default_model
             .clone()
@@ -1292,6 +1350,22 @@ pub async fn activate_for_harness(
                     let eff_model = chosen_model.as_deref().unwrap_or("glm-5.3");
                     claude_harness::apply_env_bridge_at(&cl_paths, &base, &api_key, Some(eff_model))?;
                 }
+                "provider_api" => {
+                    if rec.provider != "anthropic" {
+                        return Err(format!(
+                            "Claude Code yalnızca Anthropic API anahtarını doğrudan kullanır ({} desteklenmiyor)",
+                            rec.provider
+                        ));
+                    }
+                    let api_key = rec.extract_api_key(&vault_key)?;
+                    let eff_model = chosen_model.as_deref().unwrap_or("claude-sonnet-4-6");
+                    claude_harness::apply_env_bridge_at(
+                        &cl_paths,
+                        "https://api.anthropic.com",
+                        &api_key,
+                        Some(eff_model),
+                    )?;
+                }
                 "custom_provider" => {
                     let api_key = rec.extract_api_key(&vault_key)?;
                     let base_url = rec
@@ -1525,6 +1599,13 @@ pub async fn launch_harness(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn restart_hermes_gateway() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(hermes_harness::restart_hermes_gateway)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn resolve_folder(app: &AppHandle, folder: Option<String>) -> Result<std::path::PathBuf, String> {

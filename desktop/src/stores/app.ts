@@ -56,6 +56,13 @@ interface AppStore {
     defaultModel?: string;
     baseUrl?: string;
   }) => Promise<void>;
+  addProviderApiAccount: (p: {
+    name: string;
+    provider: string;
+    apiKey: string;
+    defaultModel?: string;
+    baseUrl?: string;
+  }) => Promise<void>;
   addCustomProvider: (p: {
     name: string;
     providerSlug: string;
@@ -99,6 +106,7 @@ interface AppStore {
   ) => Promise<void>;
   disableHarness: (harness: HarnessId) => Promise<void>;
   launchHarness: (harness: HarnessId, folder?: string) => Promise<void>;
+  restartHermesGateway: () => Promise<void>;
 
   // OpenCode live JSONC actions
   opencodeSetLiveModel: (modelRef: string) => Promise<void>;
@@ -232,6 +240,13 @@ export const useApp = create<AppStore>((set, get) => {
         toast.success("Z.AI / BigModel API hesabı eklendi");
       });
     },
+    addProviderApiAccount: async (p) => {
+      await withBusy("vault", async () => {
+        await api.addProviderApiAccount(p);
+        await get().refresh();
+        toast.success("Sağlayıcı API hesabı eklendi");
+      });
+    },
     addCustomProvider: async (p) => {
       await withBusy("vault", async () => {
         await api.addCustomProvider(p);
@@ -339,6 +354,13 @@ export const useApp = create<AppStore>((set, get) => {
         if (folder) await api.pushRecentFolder(folder);
         await api.launchHarness(harness, folder);
         toast.success("Başlatıldı");
+      });
+    },
+    restartHermesGateway: async () => {
+      await withBusy("hermes:gateway", async () => {
+        await api.restartHermesGateway();
+        await get().refresh();
+        toast.success("Hermes Gateway yeniden başlatıldı");
       });
     },
     opencodeToggleAccount: async (accountId, enabled, model) => {
