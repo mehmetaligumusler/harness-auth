@@ -215,13 +215,16 @@ export function AccountsPage() {
     const cleanEdModels =
       editTarget.kind === "custom_provider"
         ? edModels
-            .filter((m) => m.id.trim())
-            .map((m) => ({
-              id: m.id.trim(),
-              name: m.name.trim() || m.id.trim(),
-              contextLimit: m.contextLimit ? Number(m.contextLimit) : null,
-              outputLimit: m.outputLimit ? Number(m.outputLimit) : null,
-            }))
+            .map((m) => {
+              const modelName = (m.id || m.name).trim();
+              return {
+                id: modelName,
+                name: modelName,
+                contextLimit: m.contextLimit ? Number(m.contextLimit) : null,
+                outputLimit: m.outputLimit ? Number(m.outputLimit) : null,
+              };
+            })
+            .filter((m) => Boolean(m.id))
         : undefined;
     await updateUnifiedAccount({
       id: editTarget.id,
@@ -242,13 +245,16 @@ export function AccountsPage() {
 
   const handleAddCustom = async () => {
     const cleanModels = cpModels
-      .filter((m) => m.id.trim())
-      .map((m) => ({
-        id: m.id.trim(),
-        name: m.name.trim() || m.id.trim(),
-        contextLimit: m.contextLimit ? Number(m.contextLimit) : null,
-        outputLimit: m.outputLimit ? Number(m.outputLimit) : null,
-      }));
+      .map((m) => {
+        const modelName = (m.id || m.name).trim();
+        return {
+          id: modelName,
+          name: modelName,
+          contextLimit: m.contextLimit ? Number(m.contextLimit) : null,
+          outputLimit: m.outputLimit ? Number(m.outputLimit) : null,
+        };
+      })
+      .filter((m) => Boolean(m.id));
     const autoSlug =
       cpName.trim() || cleanModels[0]?.id || `custom-${Date.now().toString(36)}`;
     await addCustomProvider({
@@ -580,34 +586,29 @@ export function AccountsPage() {
                   Model Ekle
                 </Button>
               </div>
+              <div className="grid grid-cols-12 gap-2 px-0.5 text-[11px] font-medium text-muted-foreground">
+                <span className="col-span-6">Model Adı</span>
+                <span className="col-span-3">Context Size</span>
+                <span className="col-span-3">Max Output Token</span>
+              </div>
               {cpModels.map((m, idx) => (
                 <div key={idx} className="grid grid-cols-12 gap-2">
                   <Input
-                    className="col-span-5 font-mono text-xs"
-                    placeholder="Model ID (ör: Qwen3.5.gguf)"
-                    value={m.id}
-                    onChange={(e) =>
-                      setCpModels((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, id: e.target.value } : row)),
-                      )
-                    }
-                  />
-                  <Input
-                    className="col-span-3 text-xs"
-                    placeholder="Model Adı"
-                    value={m.name}
+                    className="col-span-6 font-mono text-xs"
+                    placeholder="Örn: qwen3.5-9b-uncensored..."
+                    value={m.id || m.name}
                     onChange={(e) =>
                       setCpModels((prev) =>
                         prev.map((row, i) =>
-                          i === idx ? { ...row, name: e.target.value } : row,
+                          i === idx ? { ...row, id: e.target.value, name: e.target.value } : row,
                         ),
                       )
                     }
                   />
                   <Input
-                    className="col-span-2 text-xs"
+                    className="col-span-3 text-xs"
                     type="number"
-                    placeholder="Context"
+                    placeholder="Örn: 131072"
                     value={m.contextLimit ?? ""}
                     onChange={(e) =>
                       setCpModels((prev) =>
@@ -623,9 +624,9 @@ export function AccountsPage() {
                     }
                   />
                   <Input
-                    className="col-span-2 text-xs"
+                    className="col-span-3 text-xs"
                     type="number"
-                    placeholder="Output"
+                    placeholder="Örn: 32768"
                     value={m.outputLimit ?? ""}
                     onChange={(e) =>
                       setCpModels((prev) =>
@@ -1034,34 +1035,31 @@ export function AccountsPage() {
                       Satır Ekle
                     </Button>
                   </div>
+                  <div className="grid grid-cols-12 gap-2 px-0.5 text-[11px] font-medium text-muted-foreground">
+                    <span className="col-span-6">Model Adı</span>
+                    <span className="col-span-3">Context Size</span>
+                    <span className="col-span-3">Max Output Token</span>
+                  </div>
                   {edModels.map((m, idx) => (
                     <div key={idx} className="grid grid-cols-12 gap-2">
                       <Input
-                        className="col-span-5 font-mono text-xs"
-                        placeholder="Model ID"
-                        value={m.id}
-                        onChange={(e) =>
-                          setEdModels((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, id: e.target.value } : row)),
-                          )
-                        }
-                      />
-                      <Input
-                        className="col-span-3 text-xs"
-                        placeholder="Adı"
-                        value={m.name}
+                        className="col-span-6 font-mono text-xs"
+                        placeholder="Örn: qwen3.5-9b-uncensored..."
+                        value={m.id || m.name}
                         onChange={(e) =>
                           setEdModels((prev) =>
                             prev.map((row, i) =>
-                              i === idx ? { ...row, name: e.target.value } : row,
+                              i === idx
+                                ? { ...row, id: e.target.value, name: e.target.value }
+                                : row,
                             ),
                           )
                         }
                       />
                       <Input
-                        className="col-span-2 text-xs"
+                        className="col-span-3 text-xs"
                         type="number"
-                        placeholder="Context"
+                        placeholder="Örn: 131072"
                         value={m.contextLimit ?? ""}
                         onChange={(e) =>
                           setEdModels((prev) =>
@@ -1077,9 +1075,9 @@ export function AccountsPage() {
                         }
                       />
                       <Input
-                        className="col-span-2 text-xs"
+                        className="col-span-3 text-xs"
                         type="number"
-                        placeholder="Output"
+                        placeholder="Örn: 32768"
                         value={m.outputLimit ?? ""}
                         onChange={(e) =>
                           setEdModels((prev) =>
