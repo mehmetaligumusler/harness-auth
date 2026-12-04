@@ -539,11 +539,12 @@ pub async fn update_unified_account(
     let state = app.state::<AppState>();
     let vault_key = state.vault_key();
 
-    let updated_rec = {
+    let (updated_rec, old_slug) = {
         let mut vault = state.vault.lock().unwrap();
         let rec = vault
             .find_mut(&id)
             .ok_or_else(|| "Hesap bulunamadı".to_string())?;
+        let old_slug = opencode::provider_slug_for_account(rec);
 
         if let Some(n) = name {
             if !n.trim().is_empty() {
@@ -633,7 +634,7 @@ pub async fn update_unified_account(
         rec.reencrypt_payload(&payload, &vault_key)?;
         let clone = rec.clone();
         vault.save(&state.paths.unified_vault_file())?;
-        clone
+        (clone, old_slug)
     };
 
     // Auto re-sync whichever harness currently has this account active.
@@ -651,8 +652,11 @@ pub async fn update_unified_account(
         if let Ok(oc_paths) = OpenCodePaths::live() {
             let slug = opencode::provider_slug_for_account(&updated_rec);
             let live_oc = opencode::inspect_live_at(&oc_paths);
-            let exists_in_oc = live_oc.providers.iter().any(|p| p.id == slug);
+            let exists_in_oc = live_oc.providers.iter().any(|p| p.id == slug || p.id == old_slug);
             if active_in_opencode || exists_in_oc {
+                if old_slug != slug && live_oc.providers.iter().any(|p| p.id == old_slug) {
+                    let _ = opencode::remove_provider_in(&oc_paths, &old_slug);
+                }
                 let chosen = updated_rec
                     .default_model
                     .as_deref()

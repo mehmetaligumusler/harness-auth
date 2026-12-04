@@ -127,6 +127,7 @@ export function AccountsPage() {
 
   // Custom Provider (`Özel Model / API`) form
   const [cpName, setCpName] = React.useState("");
+  const [cpSlug, setCpSlug] = React.useState("");
   const [cpPkg, setCpPkg] = React.useState("@opencode/ai/providers/openai-compatible");
   const [cpBase, setCpBase] = React.useState("");
   const [cpKey, setCpKey] = React.useState("local-colab");
@@ -143,6 +144,7 @@ export function AccountsPage() {
   // Edit & Delete
   const [editTarget, setEditTarget] = React.useState<UnifiedAccountSummary | null>(null);
   const [edName, setEdName] = React.useState("");
+  const [edSlug, setEdSlug] = React.useState("");
   const [edPkg, setEdPkg] = React.useState("");
   const [edBase, setEdBase] = React.useState("");
   const [edKey, setEdKey] = React.useState("");
@@ -155,6 +157,7 @@ export function AccountsPage() {
   const loadEditModal = React.useCallback((acc: UnifiedAccountSummary) => {
     setEditTarget(acc);
     setEdName(acc.name);
+    setEdSlug(acc.provider ?? "");
     setEdPkg(acc.package ?? "@opencode/ai/providers/openai-compatible");
     setEdBase(acc.baseUrl ?? "");
     setEdKey("");
@@ -229,6 +232,7 @@ export function AccountsPage() {
     await updateUnifiedAccount({
       id: editTarget.id,
       name: edName.trim(),
+      providerSlug: editTarget.kind === "custom_provider" ? edSlug.trim() || undefined : undefined,
       package: editTarget.kind === "custom_provider" ? edPkg : undefined,
       baseUrl: edBase.trim() || undefined,
       apiKey: edKey.trim() || undefined,
@@ -256,7 +260,7 @@ export function AccountsPage() {
       })
       .filter((m) => Boolean(m.id));
     const autoSlug =
-      cpName.trim() || cleanModels[0]?.id || `custom-${Date.now().toString(36)}`;
+      cpSlug.trim() || cpName.trim() || cleanModels[0]?.id || `custom-${Date.now().toString(36)}`;
     await addCustomProvider({
       name: cpName.trim() || autoSlug,
       providerSlug: autoSlug,
@@ -269,6 +273,7 @@ export function AccountsPage() {
     });
     setAddOpen(false);
     setCpName("");
+    setCpSlug("");
     setCpBase("");
     setCpModels([{ id: "", name: "", contextLimit: 32768, outputLimit: 4096 }]);
   };
@@ -528,13 +533,24 @@ export function AccountsPage() {
 
           {/* 1. Custom Provider / Model */}
           <TabsContent value="custom_provider" className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
-            <div className="space-y-1">
-              <Label>Sağlayıcı Adı</Label>
-              <Input
-                value={cpName}
-                onChange={(e) => setCpName(e.target.value)}
-                placeholder="Örn: Colab Qwen3.5"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>Sağlayıcı Adı</Label>
+                <Input
+                  value={cpName}
+                  onChange={(e) => setCpName(e.target.value)}
+                  placeholder="Örn: Colab"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Provider ID</Label>
+                <Input
+                  className="font-mono text-xs"
+                  value={cpSlug}
+                  onChange={(e) => setCpSlug(e.target.value)}
+                  placeholder="Örn: colab"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -938,6 +954,18 @@ export function AccountsPage() {
               <Label>Hesap / Sağlayıcı Adı</Label>
               <Input value={edName} onChange={(e) => setEdName(e.target.value)} />
             </div>
+
+            {editTarget.kind === "custom_provider" && (
+              <div className="space-y-1">
+                <Label>Provider ID</Label>
+                <Input
+                  className="font-mono text-xs"
+                  value={edSlug}
+                  onChange={(e) => setEdSlug(e.target.value)}
+                  placeholder="Örn: colab"
+                />
+              </div>
+            )}
 
             {(editTarget.kind === "z_api" ||
               editTarget.kind === "custom_provider" ||
