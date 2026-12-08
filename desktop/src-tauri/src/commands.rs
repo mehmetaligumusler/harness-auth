@@ -240,7 +240,7 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
     }
 
     let state = app.state::<AppState>();
-    let saved_snapshot = {
+    let (saved_snapshot, claude_reapply) = {
         let mut s = state.settings.lock().unwrap();
         let (
             panel_port,
@@ -252,6 +252,7 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
             opencode_active_session_id,
             opencode_active_method,
             opencode_active_model,
+            opencode_group_active,
             zcode_app_active_account_id,
             zcode_app_active_method,
             antigravity_active_session_id,
@@ -268,6 +269,7 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
             s.opencode_active_session_id.clone(),
             s.opencode_active_method.clone(),
             s.opencode_active_model.clone(),
+            s.opencode_group_active.clone(),
             s.zcode_app_active_account_id.clone(),
             s.zcode_app_active_method.clone(),
             s.antigravity_active_session_id.clone(),
@@ -275,6 +277,10 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
             s.hermes_active_method.clone(),
             s.hermes_active_model.clone(),
         );
+        let z_models_changed = s.claude_z_haiku_model != new_settings.claude_z_haiku_model
+            || s.claude_z_sonnet_model != new_settings.claude_z_sonnet_model
+            || s.claude_z_opus_model != new_settings.claude_z_opus_model
+            || s.claude_auto_compact_window != new_settings.claude_auto_compact_window;
         *s = new_settings;
         s.panel_port = panel_port;
         s.panel_token = panel_token;
@@ -285,6 +291,7 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
         s.opencode_active_session_id = opencode_active_session_id;
         s.opencode_active_method = opencode_active_method;
         s.opencode_active_model = opencode_active_model;
+        s.opencode_group_active = opencode_group_active;
         s.zcode_app_active_account_id = zcode_app_active_account_id;
         s.zcode_app_active_method = zcode_app_active_method;
         s.antigravity_active_session_id = antigravity_active_session_id;
@@ -293,8 +300,18 @@ pub async fn save_settings(app: AppHandle, new_settings: Settings) -> Result<Set
         s.hermes_active_model = hermes_active_model;
         s.sync_autostart()?;
         s.save(&state.paths)?;
-        s.clone()
+        let reapply = if z_models_changed
+            && (s.claude_active_method == "z_api" || s.claude_active_method == "zcode_oauth")
+        {
+            s.claude_active_session_id.clone()
+        } else {
+            None
+        };
+        (s.clone(), reapply)
     };
+    if let Some(active_id) = claude_reapply {
+        let _ = activate_for_harness(app.clone(), "claude".into(), active_id, None).await;
+    }
     emit_proxy_state(&app);
     Ok(saved_snapshot)
 }
@@ -1252,6 +1269,15 @@ async fn ensure_zcode_service_ready(
     Ok((format!("http://127.0.0.1:{port}"), key))
 }
 
+fn opencode_group_key(rec: &UnifiedAccount) -> String {
+    match rec.kind.as_str() {
+        "z_api" => "z_api".into(),
+        "zcode_oauth" => "zcode_oauth".into(),
+        "provider_api" => format!("provider:{}", rec.provider),
+        _ => format!("custom:{}", rec.id),
+    }
+}
+
 #[tauri::command]
 pub async fn activate_for_harness(
     app: AppHandle,
@@ -1268,9 +1294,6 @@ pub async fn activate_for_harness(
             .cloned()
             .ok_or_else(|| "Hesap bulunamadı".to_string())?
     };
-    if !rec.enabled {
-        return Err("Seçilen hesap devre dışı — önce Hesaplar sekmesinden etkinleştirin.".into());
-    }
 
     let clean_model = model
         .as_deref()
@@ -1326,8 +1349,14 @@ pub async fn activate_for_harness(
                 }
                 "zcode_oauth" => {
                     let (endpoint, key) = ensure_zcode_service_ready(&app, &rec.id).await?;
-                    let eff_model = chosen_model.as_deref().unwrap_or("glm-5.3");
-                    claude_harness::apply_env_bridge_at(&cl_paths, &endpoint, &key, Some(eff_model))?;
+                    let s_snap = state.settings.lock().unwrap().clone();
+                    let z_cfg = claude_harness::ClaudeZEnvConfig {
+                        haiku_model: &s_snap.claude_z_haiku_model,
+                        sonnet_model: &s_snap.claude_z_sonnet_model,
+                        opus_model: &s_snap.claude_z_opus_model,
+                        auto_compact_window: &s_snap.claude_auto_compact_window,
+                    };
+                    claude_harness::apply_z_env_bridge_at(&cl_paths, &endpoint, &key, &z_cfg)?;
                 }
                 "z_api" => {
                     let api_key = rec.extract_api_key(&vault_key)?;
@@ -1335,8 +1364,14 @@ pub async fn activate_for_harness(
                         &rec.provider,
                         rec.base_url.as_deref(),
                     )?;
-                    let eff_model = chosen_model.as_deref().unwrap_or("glm-5.3");
-                    claude_harness::apply_env_bridge_at(&cl_paths, &base, &api_key, Some(eff_model))?;
+                    let s_snap = state.settings.lock().unwrap().clone();
+                    let z_cfg = claude_harness::ClaudeZEnvConfig {
+                        haiku_model: &s_snap.claude_z_haiku_model,
+                        sonnet_model: &s_snap.claude_z_sonnet_model,
+                        opus_model: &s_snap.claude_z_opus_model,
+                        auto_compact_window: &s_snap.claude_auto_compact_window,
+                    };
+                    claude_harness::apply_z_env_bridge_at(&cl_paths, &base, &api_key, &z_cfg)?;
                 }
                 "provider_api" => {
                     if rec.provider != "anthropic" {
@@ -1427,6 +1462,8 @@ pub async fn activate_for_harness(
             s.opencode_active_method = rec.kind.clone();
             s.opencode_active_session_id = Some(rec.id.clone());
             s.opencode_active_model = chosen;
+            s.opencode_group_active
+                .insert(opencode_group_key(&rec), rec.id.clone());
             s.save(&state.paths)?;
         }
         "zcode" => {
@@ -1673,9 +1710,6 @@ pub async fn opencode_toggle_account(
     let oc_paths = OpenCodePaths::live()?;
 
     if enabled {
-        if !rec.enabled {
-            return Err("Seçilen hesap devre dışı — önce Hesaplar sekmesinden etkinleştirin.".into());
-        }
         let clean_model = model
             .as_deref()
             .map(str::trim)
@@ -1697,15 +1731,20 @@ pub async fn opencode_toggle_account(
             clean_model.as_deref(),
             false,
         )?;
+        let mut s = state.settings.lock().unwrap();
+        s.opencode_group_active
+            .insert(opencode_group_key(&rec), rec.id.clone());
+        let _ = s.save(&state.paths);
     } else {
         opencode::remove_unified_account_at(&oc_paths, &rec)?;
         let mut s = state.settings.lock().unwrap();
+        s.opencode_group_active.remove(&opencode_group_key(&rec));
         if s.opencode_active_session_id.as_deref() == Some(rec.id.as_str()) {
             s.opencode_active_session_id = None;
             s.opencode_active_model = None;
             s.opencode_active_method = "disabled".into();
-            let _ = s.save(&state.paths);
         }
+        let _ = s.save(&state.paths);
     }
     emit_proxy_state(&app);
     Ok(())
@@ -1736,9 +1775,6 @@ pub async fn activate_account(app: AppHandle, id: String) -> Result<ProxyStatusD
             .find(&id)
             .ok_or_else(|| "Hesap bulunamadı".to_string())?
             .clone();
-        if !rec.enabled {
-            return Err("Bu hesap devre dışı. Önce etkinleştirin.".into());
-        }
         if rec.kind != "zcode_oauth" {
             return Err("ZCode Proxy yalnızca ZCode OAuth hesapları ile çalışır (API anahtarları doğrudan bağlanır)".into());
         }

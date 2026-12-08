@@ -23,7 +23,6 @@ import {
   Input,
   Label,
   Select,
-  Switch,
   Tabs,
   TabsContent,
   TabsList,
@@ -77,7 +76,6 @@ export function AccountsPage() {
   const addZApiAccount = useApp((s) => s.addZApiAccount);
   const addCustomProvider = useApp((s) => s.addCustomProvider);
   const updateUnifiedAccount = useApp((s) => s.updateUnifiedAccount);
-  const setAccountEnabled = useApp((s) => s.setAccountEnabled);
   const deleteAccount = useApp((s) => s.deleteAccount);
   const testAccount = useApp((s) => s.testAccount);
   const importSystemAccounts = useApp((s) => s.importSystemAccounts);
@@ -354,6 +352,7 @@ export function AccountsPage() {
               ["z_api", "Z.AI API"],
               ["claude_oauth", "Claude OAuth"],
               ["antigravity_oauth", "Antigravity"],
+              ["provider_api", "Sağlayıcı API"],
               ["custom_provider", "Özel Model"],
             ] as const
           ).map(([id, label]) => (
@@ -403,7 +402,7 @@ export function AccountsPage() {
             const tr = tests[acc.id];
             const accBusy = !!busy[`acc:${acc.id}`] || !!busy[`test:${acc.id}`];
             return (
-              <Card key={acc.id} className={!acc.enabled ? "opacity-65" : ""}>
+              <Card key={acc.id}>
                 <CardContent className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
@@ -431,12 +430,6 @@ export function AccountsPage() {
                         </div>
                       )}
                     </div>
-
-                    <Switch
-                      checked={acc.enabled}
-                      disabled={accBusy}
-                      onCheckedChange={(v) => void setAccountEnabled(acc.id, v)}
-                    />
                   </div>
 
                   {acc.models.length > 0 && (

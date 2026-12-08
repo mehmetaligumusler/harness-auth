@@ -8,6 +8,18 @@ use crate::paths::Paths;
 fn default_claude_method() -> String {
     "disabled".into()
 }
+fn default_claude_z_haiku() -> String {
+    "glm-4.7".into()
+}
+fn default_claude_z_sonnet() -> String {
+    "glm-5-turbo".into()
+}
+fn default_claude_z_opus() -> String {
+    "glm-5.2[1m]".into()
+}
+fn default_claude_auto_compact() -> String {
+    "1000000".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -59,6 +71,16 @@ pub struct Settings {
     pub hermes_active_method: String, // "zcode_oauth" | "z_api" | "custom_provider" | "claude_oauth" | "disabled"
     #[serde(default)]
     pub hermes_active_model: Option<String>,
+    #[serde(default = "default_claude_z_haiku")]
+    pub claude_z_haiku_model: String,
+    #[serde(default = "default_claude_z_sonnet")]
+    pub claude_z_sonnet_model: String,
+    #[serde(default = "default_claude_z_opus")]
+    pub claude_z_opus_model: String,
+    #[serde(default = "default_claude_auto_compact")]
+    pub claude_auto_compact_window: String,
+    #[serde(default)]
+    pub opencode_group_active: std::collections::HashMap<String, String>,
 }
 
 impl Default for Settings {
@@ -94,6 +116,11 @@ impl Default for Settings {
             hermes_active_account_id: None,
             hermes_active_method: default_claude_method(),
             hermes_active_model: None,
+            claude_z_haiku_model: default_claude_z_haiku(),
+            claude_z_sonnet_model: default_claude_z_sonnet(),
+            claude_z_opus_model: default_claude_z_opus(),
+            claude_auto_compact_window: default_claude_auto_compact(),
+            opencode_group_active: std::collections::HashMap::new(),
         }
     }
 }

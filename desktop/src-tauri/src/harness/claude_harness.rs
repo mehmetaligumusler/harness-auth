@@ -32,7 +32,16 @@ pub const MANAGED_CLAUDE_ENV: &[&str] = &[
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
     "ANTHROPIC_SMALL_FAST_MODEL",
     "CLAUDE_CODE_SUBAGENT_MODEL",
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
 ];
+
+pub struct ClaudeZEnvConfig<'a> {
+    pub haiku_model: &'a str,
+    pub sonnet_model: &'a str,
+    pub opus_model: &'a str,
+    pub auto_compact_window: &'a str,
+}
 
 #[derive(Debug, Clone)]
 pub struct ClaudePaths {
@@ -326,6 +335,72 @@ pub fn apply_env_bridge_at(
             }
         }
     })
+}
+
+/// Apply Z.AI / ZCode Proxy env mapping (`ANTHROPIC_DEFAULT_*_MODEL`,
+/// `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
+/// `includeCoAuthoredBy: false`) without touching `.credentials.json` or `.claude.json`.
+pub fn apply_z_env_bridge_at(
+    paths: &ClaudePaths,
+    base_url: &str,
+    auth_token: &str,
+    cfg: &ClaudeZEnvConfig<'_>,
+) -> Result<(), String> {
+    for m in [cfg.haiku_model, cfg.sonnet_model, cfg.opus_model] {
+        let trimmed = m.trim();
+        if !trimmed.is_empty() && !claude::valid_model_name(trimmed) {
+            return Err(format!("Geçersiz model adı: {trimmed}"));
+        }
+    }
+
+    let normalized_base = base_url.trim().trim_end_matches('/');
+    let normalized_base = normalized_base.strip_suffix("/v1").unwrap_or(normalized_base);
+
+    let mut root = read_json_object(&paths.settings_json);
+    let mut env = root
+        .get("env")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+
+    for key in MANAGED_CLAUDE_ENV {
+        env.remove(*key);
+    }
+    env.insert("ANTHROPIC_AUTH_TOKEN".into(), json!(auth_token));
+    env.insert("ANTHROPIC_BASE_URL".into(), json!(normalized_base));
+    if !cfg.haiku_model.trim().is_empty() {
+        env.insert(
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL".into(),
+            json!(cfg.haiku_model.trim()),
+        );
+    }
+    if !cfg.sonnet_model.trim().is_empty() {
+        env.insert(
+            "ANTHROPIC_DEFAULT_SONNET_MODEL".into(),
+            json!(cfg.sonnet_model.trim()),
+        );
+    }
+    if !cfg.opus_model.trim().is_empty() {
+        env.insert(
+            "ANTHROPIC_DEFAULT_OPUS_MODEL".into(),
+            json!(cfg.opus_model.trim()),
+        );
+    }
+    if !cfg.auto_compact_window.trim().is_empty() {
+        env.insert(
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(),
+            json!(cfg.auto_compact_window.trim()),
+        );
+    }
+    env.insert("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), json!(1));
+    env.insert("API_TIMEOUT_MS".into(), json!("3000000"));
+
+    root.insert("env".into(), Value::Object(env));
+    root.insert("includeCoAuthoredBy".into(), json!(false));
+
+    let formatted =
+        serde_json::to_string_pretty(&Value::Object(root)).map_err(|e| e.to_string())?;
+    atomic_write(&paths.settings_json, &formatted)
 }
 
 pub fn resolve_z_api_base(provider: &str, custom_base_url: Option<&str>) -> Result<String, String> {
@@ -958,6 +1033,35 @@ mod tests {
         assert_eq!(env2["ANTHROPIC_AUTH_TOKEN"], "sk-ant-api03-11112222");
         assert_eq!(env2["ANTHROPIC_MODEL"], "anthropic/claude-sonnet-4");
 
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn z_env_bridge_writes_model_mapping_and_preserves_oauth() {
+        let home = temp_home("z-env");
+        let paths = ClaudePaths::under(&home);
+        std::fs::create_dir_all(paths.credentials_json.parent().unwrap()).unwrap();
+        std::fs::write(&paths.credentials_json, r#"{"claudeAiOauth":{"accessToken":"keep"}}"#).unwrap();
+
+        let cfg = ClaudeZEnvConfig {
+            haiku_model: "glm-4.7",
+            sonnet_model: "glm-5-turbo",
+            opus_model: "glm-5.2[1m]",
+            auto_compact_window: "1000000",
+        };
+        apply_z_env_bridge_at(&paths, "https://api.z.ai/api/anthropic", "tok-123", &cfg).unwrap();
+
+        let root = read_json_object(&paths.settings_json);
+        assert_eq!(root["includeCoAuthoredBy"], json!(false));
+        assert_eq!(root["env"]["ANTHROPIC_AUTH_TOKEN"], "tok-123");
+        assert_eq!(root["env"]["ANTHROPIC_BASE_URL"], "https://api.z.ai/api/anthropic");
+        assert_eq!(root["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "glm-4.7");
+        assert_eq!(root["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "glm-5-turbo");
+        assert_eq!(root["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"], "glm-5.2[1m]");
+        assert_eq!(root["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "1000000");
+        assert_eq!(root["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], json!(1));
+        assert_eq!(root["env"]["API_TIMEOUT_MS"], "3000000");
+        assert!(paths.credentials_json.is_file());
         let _ = std::fs::remove_dir_all(&home);
     }
 }

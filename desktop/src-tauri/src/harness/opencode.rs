@@ -95,6 +95,7 @@ pub struct OpenCodeLiveState {
     pub mcp_names: Vec<String>,
     pub skills_count: usize,
     pub parse_error: Option<String>,
+    pub auth_key_hints: std::collections::HashMap<String, String>,
 }
 
 pub fn detect_opencode_cli() -> CliInfo {
@@ -355,6 +356,12 @@ fn inspect_live_at_with_cli(paths: &OpenCodePaths, cli: CliInfo) -> OpenCodeLive
         .or_else(|| providers.first().and_then(|p| p.base_url.clone()));
 
     let auth_obj = read_json_object(&paths.auth_json);
+    let mut auth_key_hints = std::collections::HashMap::new();
+    for (prov, val) in &auth_obj {
+        if let Some(k) = val.get("key").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            auth_key_hints.insert(prov.clone(), mask_secret(k));
+        }
+    }
     let config_source = if providers.iter().any(|p| p.is_managed)
         || active_model
             .as_deref()
@@ -381,6 +388,7 @@ fn inspect_live_at_with_cli(paths: &OpenCodePaths, cli: CliInfo) -> OpenCodeLive
         mcp_names,
         skills_count,
         parse_error,
+        auth_key_hints,
     }
 }
 
@@ -579,9 +587,18 @@ pub fn provider_slug_for_account(account: &UnifiedAccount) -> String {
                 s
             }
         }
-        "z_api" => format!("zai-api-{}", &account.id[..account.id.len().min(6)]),
-        "zcode_oauth" => format!("zcode-oauth-{}", &account.id[..account.id.len().min(6)]),
+        "z_api" => "zai-api".into(),
+        "zcode_oauth" => "zcode-oauth".into(),
         _ => sanitize_provider_slug(&account.provider),
+    }
+}
+
+fn cleanup_legacy_slugs(paths: &OpenCodePaths, prefix: &str) {
+    let live = inspect_live_at(paths);
+    for p in live.providers {
+        if p.id.starts_with(prefix) {
+            let _ = remove_provider_in(paths, &p.id);
+        }
     }
 }
 
@@ -602,6 +619,7 @@ pub fn apply_unified_account_at(
 
     match account.kind.as_str() {
         "zcode_oauth" => {
+            cleanup_legacy_slugs(paths, "zcode-oauth-");
             let (endpoint, proxy_key) = zcode_proxy
                 .ok_or_else(|| "ZCode OAuth için arka plan proxy çalışıyor olmalı".to_string())?;
             let model = chosen_model
@@ -636,6 +654,7 @@ pub fn apply_unified_account_at(
             )
         }
         "z_api" => {
+            cleanup_legacy_slugs(paths, "zai-api-");
             let api_key = account.extract_api_key(vault_key)?;
             let raw_base = account
                 .base_url
@@ -792,8 +811,21 @@ pub fn remove_unified_account_at(
     paths: &OpenCodePaths,
     account: &UnifiedAccount,
 ) -> Result<(), String> {
-    let slug = provider_slug_for_account(account);
-    remove_provider_in(paths, &slug)
+    match account.kind.as_str() {
+        "z_api" => {
+            cleanup_legacy_slugs(paths, "zai-api-");
+            remove_provider_in(paths, "zai-api")
+        }
+        "zcode_oauth" => {
+            cleanup_legacy_slugs(paths, "zcode-oauth-");
+            remove_provider_in(paths, "zcode-oauth")
+        }
+        "provider_api" => upsert_opencode_auth_api_key_at(&paths.auth_json, &account.provider, None),
+        _ => {
+            let slug = provider_slug_for_account(account);
+            remove_provider_in(paths, &slug)
+        }
+    }
 }
 
 pub fn disable_at(paths: &OpenCodePaths) -> Result<(), String> {
@@ -803,6 +835,8 @@ pub fn disable_at(paths: &OpenCodePaths) -> Result<(), String> {
         for p in live.providers {
             if p.id == "harness-auth"
                 || p.id == "zcode"
+                || p.id == "zai-api"
+                || p.id == "zcode-oauth"
                 || p.id.starts_with("zai-api-")
                 || p.id.starts_with("zcode-oauth-")
             {

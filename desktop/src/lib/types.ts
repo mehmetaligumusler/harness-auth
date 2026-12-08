@@ -50,6 +50,11 @@ export interface Settings {
   hermesActiveAccountId: string | null;
   hermesActiveMethod: string;
   hermesActiveModel: string | null;
+  claudeZHaikuModel: string;
+  claudeZSonnetModel: string;
+  claudeZOpusModel: string;
+  claudeAutoCompactWindow: string;
+  opencodeGroupActive: Record<string, string>;
 }
 
 export interface UnifiedAccountSummary {
@@ -111,6 +116,7 @@ export interface OpenCodeLiveState {
   mcpNames: string[];
   skillsCount: number;
   parseError: string | null;
+  authKeyHints?: Record<string, string>;
 }
 
 export interface ZCodePersonalRuleView {
