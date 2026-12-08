@@ -90,14 +90,6 @@ fn main() {
                 eprintln!("tray init failed: {e}");
             }
 
-            {
-                let state = handle.state::<AppState>();
-                let settings = state.settings.lock().unwrap().clone();
-                if let Some(adopted) = proxy::adopt_proxy(&settings) {
-                    *state.proxy.lock().unwrap() = adopted;
-                }
-            }
-
             let start_hidden = std::env::args().any(|a| a == "--hidden")
                 || handle
                     .state::<AppState>()
@@ -105,10 +97,8 @@ fn main() {
                     .lock()
                     .unwrap()
                     .start_minimized;
-            if start_hidden {
-                if let Some(win) = handle.get_webview_window("main") {
-                    let _ = win.hide();
-                }
+            if !start_hidden {
+                tray::show_main_window(handle);
             }
 
             {
@@ -137,19 +127,31 @@ fn main() {
                 let app = window.app_handle();
                 let state = app.state::<AppState>();
                 let close_to_tray = state.settings.lock().unwrap().close_to_tray;
-                if close_to_tray {
+                if close_to_tray && !tray::is_explicit_quit() {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let _ = window.destroy();
                     notify_hidden_once(app);
+                } else {
+                    tray::mark_explicit_quit();
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("HarnessAuth başlatılamadı")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
+        .run(|app, event| match event {
+            RunEvent::ExitRequested { api, .. } => {
+                if !tray::is_explicit_quit() {
+                    let state = app.state::<AppState>();
+                    let s = state.settings.lock().unwrap();
+                    if s.close_to_tray || s.start_minimized {
+                        api.prevent_exit();
+                    }
+                }
+            }
+            RunEvent::Exit => {
                 cleanup(app);
             }
+            _ => {}
         });
 }
 
@@ -177,6 +179,7 @@ fn init_state() -> AppState {
         secret,
         vault: Mutex::new(vault),
         proxy: Mutex::default(),
+        engine: Mutex::default(),
         oauth: Mutex::default(),
         harness_oauth: Mutex::default(),
         openai_bridge: OpenAiBridgeState::default(),
@@ -188,14 +191,9 @@ fn cleanup(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     oauth::cancel(app);
     commands::cancel_harness_oauth(app.clone());
-    let keep = state.settings.lock().unwrap().keep_proxy_on_exit;
-    if keep {
-        return;
-    }
-    let settings = state.settings.lock().unwrap().clone();
-    let managed = state.proxy.lock().unwrap().clone();
-    if managed.panel_port != 0 {
-        let _ = proxy::shutdown_proxy(&settings, &managed);
+    let engine = state.engine.lock().unwrap().take();
+    if let Some(eng) = engine {
+        proxy::shutdown_in_process_proxy(&eng);
     }
 }
 

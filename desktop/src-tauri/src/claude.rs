@@ -225,17 +225,9 @@ pub fn launch(launches_dir: &Path, opts: LaunchOptions) -> Result<(), String> {
     Ok(())
 }
 
-/// Run `<exe> --cli version` (used by the About panel).
-pub fn proxy_exe_version(exe: &Path) -> Option<String> {
-    let mut cmd = Command::new(exe);
-    cmd.args(["--cli", "version"]);
-    let out = output_hidden(&mut cmd)?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
+/// Built-in native Rust ZCode engine version string (used by the About panel).
+pub fn builtin_engine_version() -> String {
+    format!("rust-native {}", env!("CARGO_PKG_VERSION"))
 }
 
 #[cfg(test)]

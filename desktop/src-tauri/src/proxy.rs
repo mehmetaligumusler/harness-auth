@@ -1,23 +1,10 @@
-//! Proxy child-process management.
-//!
-//! The manager spawns the compiled `harness-zcode-engine.exe --cli serve` as a child
-//! with an isolated, manager-owned environment:
-//!
-//! - `ZCODE_PROXY_CONFIG`    -> `%APPDATA%\harness-auth\proxy\config.yaml`
-//! - `ZCODE_PROXY_STORE_DIR` -> `%APPDATA%\harness-auth\proxy\store`
-//! - `ZCODE_PROXY_CREDENTIAL_SECRET` -> the manager master secret
-//! - `ZCODE_PANEL_ENABLED/TOKEN/PORT/HOST` -> loopback control panel
-//! - `ZCODE_ERROR_LOG`, `ZCODE_LOG_FORMAT=compact`
-//!
-//! Lifecycle model: the *process* is the unit the manager owns; the *server*
-//! inside it can be started/stopped via panel commands (`startProxy` /
-//! `stopProxy`) without killing the process, which keeps quota/logs available.
+//! In-process Rust ZCode proxy management.
 
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -25,6 +12,7 @@ use crate::panel::PanelClient;
 use crate::paths::Paths;
 use crate::settings::Settings;
 use crate::yamlpatch::{self, YamlUpdate};
+use crate::zcode_engine::ZCodeEngine;
 
 pub const DEFAULT_PROXY_PORT: u16 = 8317;
 
@@ -185,125 +173,39 @@ pub fn tail_file(path: &Path, max_lines: usize) -> Vec<String> {
     lines
 }
 
-/// Env shared by every proxy child (serve + auth login).
-pub fn child_env(
-    cmd: &mut Command,
-    paths: &Paths,
-    settings: &Settings,
-    secret: &str,
-    panel_port: u16,
-) {
-    cmd.env("ZCODE_PROXY_CONFIG", paths.proxy_config())
-        .env("ZCODE_PROXY_STORE_DIR", paths.proxy_store_dir())
-        .env("ZCODE_PROXY_CREDENTIAL_SECRET", secret)
-        .env("ZCODE_ERROR_LOG", paths.proxy_errors_log())
-        .env("ZCODE_LOG_FORMAT", "compact")
-        .env("ZCODE_PANEL_ENABLED", "1")
-        .env("ZCODE_PANEL_TOKEN", &settings.panel_token)
-        .env("ZCODE_PANEL_PORT", panel_port.to_string())
-        .env("ZCODE_PANEL_HOST", "127.0.0.1");
-}
-
-/// Spawn the proxy process and wait until the panel + server are up.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_proxy(
-    exe: &Path,
+/// Start the native Rust ZCode proxy engine in-process.
+pub fn start_in_process_proxy(
     paths: &Paths,
     settings: &Settings,
     secret: &str,
     cred_json: &str,
-) -> Result<ManagedProxy, String> {
+) -> Result<(Arc<ZCodeEngine>, ManagedProxy), String> {
     ensure_proxy_config(paths)?;
-
     crate::credstore::write_credential(&paths.proxy_store_dir(), secret, cred_json)?;
 
-    // Panel port: prefer the persisted one; if something else squats on it,
-    // fall back to a free port and remember it.
     let mut panel_port = settings.panel_port;
-    if panel_port == 0 || port_in_use(panel_port) && !PanelClient::new(panel_port, &settings.panel_token).healthz() {
+    if panel_port == 0 || port_in_use(panel_port) {
         panel_port = free_port();
     }
 
-    let stdout_log = paths.proxy_stdout_log();
-    if let Some(dir) = stdout_log.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let log_file = std::fs::File::create(&stdout_log)
-        .map_err(|e| format!("stdout log açılamadı: {e}"))?;
-    let log_err = log_file
-        .try_clone()
-        .map_err(|e| format!("stdout log açılamadı: {e}"))?;
-
-    let mut cmd = Command::new(exe);
-    cmd.arg("--cli").arg("serve")
-        .stdout(Stdio::from(log_file))
-        .stderr(Stdio::from(log_err));
-    child_env(&mut cmd, paths, settings, secret, panel_port);
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("proxy süreci başlatılamadı ({}): {e}", exe.display()))?;
-
-    let pid = child.id();
-    // The child is independent: drop the handle so we never wait on it.
-    drop(child);
-
-    let panel = PanelClient::new(panel_port, &settings.panel_token);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < deadline {
-        if panel.healthz() {
-            // Give the server a moment to report its port.
-            for _ in 0..15 {
-                if let Ok(st) = panel.status() {
-                    let port = st.get("proxyPort").and_then(|v| v.as_u64()).unwrap_or(0);
-                    if port > 0 {
-                        return Ok(ManagedProxy {
-                            child_pid: Some(pid),
-                            panel_port,
-                            adopted: false,
-                            started_at: Some(chrono::Utc::now().timestamp_millis()),
-                        });
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            // Panel up but server did not bind — surface the proxy's own log.
-            kill_pid(pid);
-            let tail = tail_file(&stdout_log, 25).join("\n");
-            return Err(format!(
-                "Proxy paneli ayakta ama sunucu başlamadı (port kapalı olabilir):\n{tail}"
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-
-    kill_pid(pid);
-    let tail = tail_file(&stdout_log, 25).join("\n");
-    Err(format!(
-        "Proxy paneline 20 saniye içinde ulaşılamadı:\n{tail}"
-    ))
+    let engine = ZCodeEngine::start(
+        paths.clone(),
+        secret.to_string(),
+        panel_port,
+        settings.panel_token.clone(),
+    )?;
+    let actual_panel_port = engine.panel_port();
+    let managed = ManagedProxy {
+        child_pid: None,
+        panel_port: actual_panel_port,
+        adopted: false,
+        started_at: Some(chrono::Utc::now().timestamp_millis()),
+    };
+    Ok((engine, managed))
 }
 
-/// Adopt a proxy process that survived a previous app session.
-pub fn adopt_proxy(settings: &Settings) -> Option<ManagedProxy> {
-    let panel = PanelClient::new(settings.panel_port, &settings.panel_token);
-    if !panel.healthz() {
-        return None;
-    }
-    // healthz is tokenless; require a valid token before adopting.
-    panel.status().ok()?;
-    Some(ManagedProxy {
-        child_pid: None,
-        panel_port: settings.panel_port,
-        adopted: true,
-        started_at: None,
-    })
+pub fn shutdown_in_process_proxy(engine: &ZCodeEngine) {
+    engine.shutdown();
 }
 
 pub fn status(paths: &Paths, settings: &Settings, managed: &ManagedProxy) -> ProxyStatus {
@@ -354,32 +256,6 @@ pub fn status(paths: &Paths, settings: &Settings, managed: &ManagedProxy) -> Pro
         out.plan = pl.or(out.plan.take());
     }
     out
-}
-
-/// Graceful stop: panel `shutdown`, then taskkill as a fallback.
-pub fn shutdown_proxy(settings: &Settings, managed: &ManagedProxy) -> Result<(), String> {
-    let panel = PanelClient::new(managed.panel_port, &settings.panel_token);
-    let _ = panel.shutdown();
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        if !panel.healthz() {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    if let Some(pid) = managed.child_pid {
-        kill_pid(pid);
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
-            if !panel.healthz() {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        return Err("proxy süreci kapanmadı".into());
-    }
-    // Adopted process: token-authenticated shutdown already sent above.
-    Ok(())
 }
 
 pub fn kill_pid(pid: u32) {

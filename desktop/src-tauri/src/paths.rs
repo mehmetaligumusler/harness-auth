@@ -85,24 +85,11 @@ impl Paths {
     pub fn tmp_dir(&self) -> PathBuf {
         self.data_dir.join("tmp")
     }
-    pub fn runtime_dir(&self) -> PathBuf {
-        self.data_dir.join("runtime")
-    }
-    pub fn proxy_exe(&self) -> PathBuf {
-        crate::embedded_engine::resolve_or_extract(self)
-            .unwrap_or_else(|_| self.runtime_dir().join("engine.exe"))
-    }
 
     pub fn ensure_all(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(self.data_dir.join("proxy").join("store"))?;
         std::fs::create_dir_all(self.launches_dir())?;
         std::fs::create_dir_all(self.tmp_dir())?;
-        std::fs::create_dir_all(self.runtime_dir())?;
         Ok(())
     }
-}
-
-/// Locate (or extract on demand) the embedded headless ZCode engine binary.
-pub fn resolve_proxy_exe() -> PathBuf {
-    Paths::new().proxy_exe()
 }

@@ -176,7 +176,6 @@ fn save_vault_and_settings(state: &AppState) -> Result<(), String> {
 #[tauri::command]
 pub async fn get_app_state(app: AppHandle) -> Result<AppStateDto, String> {
     let state = app.state::<AppState>();
-    let proxy_exe = state.paths.proxy_exe();
     let (claude_live, opencode_live, zcode_live, antigravity_live, hermes_live, proxy_version) =
         tauri::async_runtime::spawn_blocking(move || {
             (
@@ -185,7 +184,7 @@ pub async fn get_app_state(app: AppHandle) -> Result<AppStateDto, String> {
                 zcode_harness::inspect_live(),
                 antigravity::inspect_live(),
                 hermes_harness::inspect_live(),
-                claude::proxy_exe_version(&proxy_exe),
+                Some(claude::builtin_engine_version()),
             )
         })
         .await
@@ -312,10 +311,9 @@ pub fn reset_panel_identity(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_versions(app: AppHandle) -> Versions {
-    let exe = app.state::<AppState>().paths.proxy_exe();
     Versions {
         app: app.package_info().version.to_string(),
-        proxy: claude::proxy_exe_version(&exe),
+        proxy: Some(claude::builtin_engine_version()),
     }
 }
 
@@ -1068,45 +1066,31 @@ pub fn import_system_accounts(app: AppHandle) -> Result<ImportResultDto, String>
         // 5. ZCode Desktop OAuth (`~/.zcode/v2/credentials.json`)
         let has_zcode_oauth = vault.accounts.iter().any(|a| a.kind == "zcode_oauth");
         if !has_zcode_oauth {
-            if let Ok(zc_paths) = ZCodePaths::live() {
-                if zc_paths.v2_dir.join("credentials.json").is_file() {
-                    let tmp_store = state
-                        .paths
-                        .tmp_dir()
-                        .join(format!("zcode-import-{}", uuid::Uuid::new_v4().simple()));
-                    if std::fs::create_dir_all(&tmp_store).is_ok() {
-                        let exe = state.paths.proxy_exe();
-                        let _ = proxy::ensure_proxy_config(&state.paths);
-                        let mut cmd = std::process::Command::new(&exe);
-                        cmd.args(["--cli", "auth", "login", "zai", "--import"])
-                            .env("ZCODE_PROXY_CONFIG", state.paths.proxy_config())
-                            .env("ZCODE_PROXY_STORE_DIR", &tmp_store)
-                            .env("ZCODE_MASTER_SECRET", &state.secret)
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null());
-                        #[cfg(windows)]
-                        {
-                            use std::os::windows::process::CommandExt;
-                            cmd.creation_flags(0x0800_0000);
-                        }
-                        if cmd.status().map(|s| s.success()).unwrap_or(false) {
-                            if let Ok(Some(cred)) =
-                                credstore::read_credential(&tmp_store, &state.secret)
-                            {
-                                if let Ok(rec) = UnifiedAccount::from_zcode_credential(
-                                    "ZCode OAuth (Sistem)",
-                                    "zcode_oauth",
-                                    &cred,
-                                    None,
-                                    &vault_key,
-                                ) {
-                                    vault.accounts.push(rec);
-                                    total += 1;
-                                    details.push("ZCode: aktif OAuth hesabı içe aktarıldı".into());
-                                }
+            if let Some(access_token) = crate::zcode_engine::oauth::try_read_host_zcode_access_token("zai") {
+                if let Ok(client) = reqwest::blocking::Client::builder()
+                    .timeout(std::time::Duration::from_secs(15))
+                    .build()
+                {
+                    if let Ok(cred) = crate::zcode_engine::oauth::resolve_coding_plan_credential(
+                        &client,
+                        &access_token,
+                        "zai",
+                        None,
+                        None,
+                    ) {
+                        if let Ok(cred_val) = serde_json::to_value(&cred) {
+                            if let Ok(rec) = UnifiedAccount::from_zcode_credential(
+                                "ZCode OAuth (Sistem)",
+                                "zcode_oauth",
+                                &cred_val,
+                                None,
+                                &vault_key,
+                            ) {
+                                vault.accounts.push(rec);
+                                total += 1;
+                                details.push("ZCode: aktif OAuth hesabı içe aktarıldı".into());
                             }
                         }
-                        let _ = std::fs::remove_dir_all(&tmp_store);
                     }
                 }
             }
@@ -1807,29 +1791,26 @@ pub async fn activate_account(app: AppHandle, id: String) -> Result<ProxyStatusD
 
 async fn stop_proxy_process(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let (settings, managed) = {
-        let s = state.settings.lock().unwrap().clone();
-        let m = state.proxy.lock().unwrap().clone();
-        (s, m)
-    };
-    if managed.panel_port != 0 {
-        let st = proxy::shutdown_proxy(&settings, &managed);
-        state.proxy.lock().unwrap().child_pid = None;
-        st?;
+    let engine = state.engine.lock().unwrap().take();
+    if let Some(eng) = engine {
+        tauri::async_runtime::spawn_blocking(move || {
+            proxy::shutdown_in_process_proxy(&eng);
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     }
+    let mut managed = state.proxy.lock().unwrap();
+    managed.child_pid = None;
+    managed.panel_port = 0;
+    managed.started_at = None;
     Ok(())
 }
 
 async fn start_proxy_process(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let exe = state.paths.proxy_exe();
 
-    {
-        let settings = state.settings.lock().unwrap().clone();
-        if let Some(adopted) = proxy::adopt_proxy(&settings) {
-            *state.proxy.lock().unwrap() = adopted;
-            return Ok(());
-        }
+    if state.engine.lock().unwrap().is_some() {
+        return Ok(());
     }
 
     let (settings, cred_json) = {
@@ -1866,8 +1847,8 @@ async fn start_proxy_process(app: &AppHandle) -> Result<(), String> {
     let paths = state.paths.clone();
     let secret = state.secret.clone();
     let settings_for_spawn = settings.clone();
-    let managed = tauri::async_runtime::spawn_blocking(move || {
-        proxy::spawn_proxy(&exe, &paths, &settings_for_spawn, &secret, &cred_json)
+    let (engine, managed) = tauri::async_runtime::spawn_blocking(move || {
+        proxy::start_in_process_proxy(&paths, &settings_for_spawn, &secret, &cred_json)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1878,6 +1859,7 @@ async fn start_proxy_process(app: &AppHandle) -> Result<(), String> {
             s.panel_port = managed.panel_port;
             let _ = s.save(&state.paths);
         }
+        *state.engine.lock().unwrap() = Some(engine);
         *state.proxy.lock().unwrap() = managed;
     }
     Ok(())

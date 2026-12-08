@@ -32,6 +32,17 @@ flate2 = "1"
 keyring = { version = "3", features = ["windows-native"] }
 winreg = "0.52"
 
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+axum = { version = "0.7", default-features = false, features = ["tokio", "http1", "json", "query"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate", "brotli", "blocking"] }
+futures-util = "0.3"
+hmac = "0.12"
+hkdf = "0.12"
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+subtle = "2"
+url = "2"
+bytes = "1"
+
 [profile.release]
 codegen-units = 1
 lto = true
