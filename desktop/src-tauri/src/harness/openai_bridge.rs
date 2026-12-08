@@ -19,6 +19,7 @@ pub struct BridgeTarget {
     pub default_model: Option<String>,
     pub allowed_models: Vec<String>,
     pub local_api_key: String,
+    pub default_effort: Option<String>,
 }
 
 #[derive(Default)]
@@ -297,6 +298,10 @@ pub fn anthropic_to_openai_request(req: &Value, target: &BridgeTarget) -> Value 
     }
     if let Some(temp) = req.get("temperature") {
         payload["temperature"] = temp.clone();
+    }
+    if let Some(effort) = target.default_effort.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "off") {
+        let mapped = if effort == "on" { "medium" } else { effort };
+        payload["reasoning_effort"] = json!(mapped);
     }
     if let Some(tools) = req.get("tools").and_then(|v| v.as_array()) {
         let converted: Vec<Value> = tools
@@ -676,6 +681,7 @@ mod tests {
             default_model: Some("Qwen3.5-9B.gguf".into()),
             allowed_models: vec!["Qwen3.5-9B.gguf".into()],
             local_api_key: "hb-1".into(),
+            ..Default::default()
         };
         let req = json!({
             "model": "claude-sonnet-4-5",
@@ -746,6 +752,7 @@ mod tests {
                 default_model: Some("qwen-9b".into()),
                 allowed_models: vec!["qwen-9b".into()],
                 local_api_key: String::new(),
+                ..Default::default()
             })
             .unwrap();
         assert!(!local_key.is_empty());

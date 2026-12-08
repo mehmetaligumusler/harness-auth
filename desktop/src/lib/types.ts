@@ -18,6 +18,8 @@ export interface CustomModelDef {
   name: string;
   contextLimit: number | null;
   outputLimit: number | null;
+  reasoningEfforts?: string[];
+  defaultEffort?: string | null;
 }
 
 export interface Settings {

@@ -276,6 +276,12 @@ fn parse_provider_view(id: &str, entry: &Value) -> OpenCodeProviderView {
                         .to_string(),
                     context_limit: mv.pointer("/limit/context").and_then(|v| v.as_u64()),
                     output_limit: mv.pointer("/limit/output").and_then(|v| v.as_u64()),
+                    reasoning_efforts: mv
+                        .get("variants")
+                        .and_then(|v| v.as_object())
+                        .map(|vars| vars.keys().cloned().collect())
+                        .unwrap_or_default(),
+                    default_effort: None,
                 })
                 .collect()
         })
@@ -502,6 +508,24 @@ pub fn upsert_provider_in(
             }
             model_val["limit"] = Value::Object(limit);
         }
+        if !m.reasoning_efforts.is_empty() {
+            let mut variants = Map::new();
+            for lvl in &m.reasoning_efforts {
+                let key = lvl.trim().to_ascii_lowercase();
+                if key.is_empty() {
+                    continue;
+                }
+                let entry = match key.as_str() {
+                    "off" => json!({ "reasoningEffort": "none", "thinking": false }),
+                    "on" => json!({ "thinking": true }),
+                    other => json!({ "reasoningEffort": other }),
+                };
+                variants.insert(key, entry);
+            }
+            if !variants.is_empty() {
+                model_val["variants"] = Value::Object(variants);
+            }
+        }
         models_obj.insert(m.id.trim().to_string(), model_val);
     }
 
@@ -633,12 +657,14 @@ pub fn apply_unified_account_at(
                     name: format!("{model} (ZCode OAuth)"),
                     context_limit: Some(200_000),
                     output_limit: Some(16_384),
+                    ..Default::default()
                 },
                 CustomModelDef {
                     id: "glm-5.3-flash".into(),
                     name: "GLM-5.3 Flash (ZCode OAuth)".into(),
                     context_limit: Some(200_000),
                     output_limit: Some(16_384),
+                    ..Default::default()
                 },
             ];
             let base = format!("{}/v1", endpoint.trim_end_matches('/'));
@@ -682,12 +708,14 @@ pub fn apply_unified_account_at(
                     name: format!("{model} (Z.AI)"),
                     context_limit: Some(200_000),
                     output_limit: Some(16_384),
+                    ..Default::default()
                 },
                 CustomModelDef {
                     id: "glm-5.2".into(),
                     name: "GLM-5.2 (Z.AI)".into(),
                     context_limit: Some(200_000),
                     output_limit: Some(16_384),
+                    ..Default::default()
                 },
             ];
             upsert_provider_in(
@@ -962,6 +990,8 @@ mod tests {
                 name: "Qwen 2.5 Coder".into(),
                 context_limit: Some(32768),
                 output_limit: Some(4096),
+                reasoning_efforts: vec!["low".into(), "high".into(), "xhigh".into()],
+                default_effort: Some("high".into()),
             }],
             &key,
         )
@@ -970,6 +1000,8 @@ mod tests {
         let multi = inspect_live_at(&paths);
         assert_eq!(multi.providers.len(), 3);
         assert_eq!(multi.active_model.as_deref(), Some(format!("{z_slug}/glm-5.3").as_str()));
+        let ollama = multi.providers.iter().find(|p| p.id == "local-ollama").unwrap();
+        assert_eq!(ollama.models[0].reasoning_efforts.len(), 3);
 
         remove_unified_account_at(&paths, &z_acc).unwrap();
         let after = inspect_live_at(&paths);

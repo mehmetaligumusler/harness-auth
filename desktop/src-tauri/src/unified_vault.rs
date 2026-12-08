@@ -26,7 +26,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomModelDef {
     pub id: String,
@@ -35,6 +35,10 @@ pub struct CustomModelDef {
     pub context_limit: Option<u64>,
     #[serde(default)]
     pub output_limit: Option<u64>,
+    #[serde(default)]
+    pub reasoning_efforts: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -382,6 +386,16 @@ impl UnifiedAccount {
                 },
                 context_limit: m.context_limit,
                 output_limit: m.output_limit,
+                reasoning_efforts: m
+                    .reasoning_efforts
+                    .into_iter()
+                    .map(|e| e.trim().to_ascii_lowercase())
+                    .filter(|e| !e.is_empty())
+                    .collect(),
+                default_effort: m
+                    .default_effort
+                    .map(|e| e.trim().to_ascii_lowercase())
+                    .filter(|e| !e.is_empty()),
             })
             .collect();
         let chosen_default = default_model
@@ -728,6 +742,7 @@ impl UnifiedVault {
                                 name: m.clone(),
                                 context_limit: None,
                                 output_limit: None,
+                                ..Default::default()
                             }]
                         })
                         .unwrap_or_default();
@@ -831,6 +846,7 @@ mod tests {
                 name: "Qwen3.5 9B Uncensored".into(),
                 context_limit: Some(32768),
                 output_limit: Some(4096),
+                ..Default::default()
             }],
             &key,
         )

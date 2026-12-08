@@ -615,6 +615,16 @@ pub async fn update_unified_account(
                         },
                         context_limit: m.context_limit,
                         output_limit: m.output_limit,
+                        reasoning_efforts: m
+                            .reasoning_efforts
+                            .into_iter()
+                            .map(|e| e.trim().to_ascii_lowercase())
+                            .filter(|e| !e.is_empty())
+                            .collect(),
+                        default_effort: m
+                            .default_effort
+                            .map(|e| e.trim().to_ascii_lowercase())
+                            .filter(|e| !e.is_empty()),
                     })
                     .collect();
             }
@@ -746,6 +756,7 @@ pub async fn update_unified_account(
                         default_model: chosen_model.clone(),
                         allowed_models: allowed,
                         local_api_key: String::new(),
+                        default_effort: None,
                     },
                 ) {
                     let _ = claude_harness::apply_env_bridge_at(
@@ -1412,12 +1423,26 @@ pub async fn activate_for_harness(
                             eff_model.as_deref(),
                         )?;
                     } else {
+                        let selected_effort = rec
+                            .models
+                            .iter()
+                            .find(|m| Some(m.id.as_str()) == eff_model.as_deref())
+                            .or_else(|| rec.models.first())
+                            .and_then(|m| {
+                                m.default_effort.clone().or_else(|| {
+                                    m.reasoning_efforts
+                                        .iter()
+                                        .find(|e| *e != "off" && *e != "on")
+                                        .cloned()
+                                })
+                            });
                         let (bridge_url, bridge_key) = state.openai_bridge.configure(BridgeTarget {
                             base_url: base_url.to_string(),
                             api_key,
                             default_model: eff_model.clone(),
                             allowed_models,
                             local_api_key: String::new(),
+                            default_effort: selected_effort,
                         })?;
                         claude_harness::apply_env_bridge_at(
                             &cl_paths,

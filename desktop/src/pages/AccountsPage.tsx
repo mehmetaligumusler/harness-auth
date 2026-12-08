@@ -67,6 +67,90 @@ const HARNESS_LABELS: Record<string, string> = {
   service: "Servis",
 };
 
+const ALL_EFFORTS = [
+  "off",
+  "on",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+const EFFORT_PRESETS: { label: string; levels: string[] }[] = [
+  { label: "on/off", levels: ["on", "off"] },
+  { label: "Qwen3.8", levels: ["low", "medium", "xhigh"] },
+  { label: "Qwen4", levels: ["low", "high", "xhigh", "off"] },
+  { label: "Inkling", levels: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+];
+
+function ModelEffortPicker({
+  efforts,
+  onChange,
+}: {
+  efforts: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const toggle = (lvl: string) => {
+    if (efforts.includes(lvl)) {
+      onChange(efforts.filter((e) => e !== lvl));
+    } else {
+      onChange([...efforts, lvl]);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5 rounded-md border bg-muted/20 px-2.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="text-[11px] font-medium text-muted-foreground">
+          Effort Seviyeleri (OpenCode variants)
+        </span>
+        <div className="flex flex-wrap gap-1">
+          {EFFORT_PRESETS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => onChange(p.levels)}
+              className="rounded border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-primary/60 hover:text-foreground"
+            >
+              {p.label}
+            </button>
+          ))}
+          {efforts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              className="rounded border bg-background px-1.5 py-0.5 text-[10px] text-destructive hover:border-destructive/60"
+            >
+              Temizle
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {ALL_EFFORTS.map((lvl) => {
+          const active = efforts.includes(lvl);
+          return (
+            <button
+              key={lvl}
+              type="button"
+              onClick={() => toggle(lvl)}
+              className={`rounded px-2 py-0.5 font-mono text-[11px] border transition-colors ${
+                active
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-background text-muted-foreground hover:bg-accent"
+              }`}
+            >
+              {lvl}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function AccountsPage() {
   const t = useT();
   const state = useApp((s) => s.state);
@@ -218,11 +302,14 @@ export function AccountsPage() {
         ? edModels
             .map((m) => {
               const modelName = (m.id || m.name).trim();
+              const efforts = m.reasoningEfforts ?? [];
               return {
                 id: modelName,
                 name: modelName,
                 contextLimit: m.contextLimit ? Number(m.contextLimit) : null,
                 outputLimit: m.outputLimit ? Number(m.outputLimit) : null,
+                reasoningEfforts: efforts,
+                defaultEffort: m.defaultEffort ?? null,
               };
             })
             .filter((m) => Boolean(m.id))
@@ -254,6 +341,8 @@ export function AccountsPage() {
           name: modelName,
           contextLimit: m.contextLimit ? Number(m.contextLimit) : null,
           outputLimit: m.outputLimit ? Number(m.outputLimit) : null,
+          reasoningEfforts: m.reasoningEfforts ?? [],
+          defaultEffort: m.defaultEffort ?? null,
         };
       })
       .filter((m) => Boolean(m.id));
@@ -442,6 +531,9 @@ export function AccountsPage() {
                         >
                           {m.id}
                           {m.contextLimit ? ` (${m.contextLimit})` : ""}
+                          {m.reasoningEfforts && m.reasoningEfforts.length > 0
+                            ? ` [${m.reasoningEfforts.join("/")}]`
+                            : ""}
                         </Badge>
                       ))}
                     </div>
@@ -601,51 +693,63 @@ export function AccountsPage() {
                 <span className="col-span-3">Max Output Token</span>
               </div>
               {cpModels.map((m, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2">
-                  <Input
-                    className="col-span-6 font-mono text-xs"
-                    placeholder="Örn: qwen3.5-9b-uncensored..."
-                    value={m.id || m.name}
-                    onChange={(e) =>
+                <div key={idx} className="space-y-1.5">
+                  <div className="grid grid-cols-12 gap-2">
+                    <Input
+                      className="col-span-6 font-mono text-xs"
+                      placeholder="Örn: qwen3.5-9b-uncensored..."
+                      value={m.id || m.name}
+                      onChange={(e) =>
+                        setCpModels((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, id: e.target.value, name: e.target.value } : row,
+                          ),
+                        )
+                      }
+                    />
+                    <Input
+                      className="col-span-3 text-xs"
+                      type="number"
+                      placeholder="Örn: 131072"
+                      value={m.contextLimit ?? ""}
+                      onChange={(e) =>
+                        setCpModels((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? {
+                                  ...row,
+                                  contextLimit: e.target.value ? Number(e.target.value) : null,
+                                }
+                              : row,
+                          ),
+                        )
+                      }
+                    />
+                    <Input
+                      className="col-span-3 text-xs"
+                      type="number"
+                      placeholder="Örn: 32768"
+                      value={m.outputLimit ?? ""}
+                      onChange={(e) =>
+                        setCpModels((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? {
+                                  ...row,
+                                  outputLimit: e.target.value ? Number(e.target.value) : null,
+                                }
+                              : row,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                  <ModelEffortPicker
+                    efforts={m.reasoningEfforts ?? []}
+                    onChange={(next) =>
                       setCpModels((prev) =>
                         prev.map((row, i) =>
-                          i === idx ? { ...row, id: e.target.value, name: e.target.value } : row,
-                        ),
-                      )
-                    }
-                  />
-                  <Input
-                    className="col-span-3 text-xs"
-                    type="number"
-                    placeholder="Örn: 131072"
-                    value={m.contextLimit ?? ""}
-                    onChange={(e) =>
-                      setCpModels((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? {
-                                ...row,
-                                contextLimit: e.target.value ? Number(e.target.value) : null,
-                              }
-                            : row,
-                        ),
-                      )
-                    }
-                  />
-                  <Input
-                    className="col-span-3 text-xs"
-                    type="number"
-                    placeholder="Örn: 32768"
-                    value={m.outputLimit ?? ""}
-                    onChange={(e) =>
-                      setCpModels((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? {
-                                ...row,
-                                outputLimit: e.target.value ? Number(e.target.value) : null,
-                              }
-                            : row,
+                          i === idx ? { ...row, reasoningEfforts: next } : row,
                         ),
                       )
                     }
@@ -1062,53 +1166,65 @@ export function AccountsPage() {
                     <span className="col-span-3">Max Output Token</span>
                   </div>
                   {edModels.map((m, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2">
-                      <Input
-                        className="col-span-6 font-mono text-xs"
-                        placeholder="Örn: qwen3.5-9b-uncensored..."
-                        value={m.id || m.name}
-                        onChange={(e) =>
+                    <div key={idx} className="space-y-1.5">
+                      <div className="grid grid-cols-12 gap-2">
+                        <Input
+                          className="col-span-6 font-mono text-xs"
+                          placeholder="Örn: qwen3.5-9b-uncensored..."
+                          value={m.id || m.name}
+                          onChange={(e) =>
+                            setEdModels((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? { ...row, id: e.target.value, name: e.target.value }
+                                  : row,
+                              ),
+                            )
+                          }
+                        />
+                        <Input
+                          className="col-span-3 text-xs"
+                          type="number"
+                          placeholder="Örn: 131072"
+                          value={m.contextLimit ?? ""}
+                          onChange={(e) =>
+                            setEdModels((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? {
+                                      ...row,
+                                      contextLimit: e.target.value ? Number(e.target.value) : null,
+                                    }
+                                  : row,
+                              ),
+                            )
+                          }
+                        />
+                        <Input
+                          className="col-span-3 text-xs"
+                          type="number"
+                          placeholder="Örn: 32768"
+                          value={m.outputLimit ?? ""}
+                          onChange={(e) =>
+                            setEdModels((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? {
+                                      ...row,
+                                      outputLimit: e.target.value ? Number(e.target.value) : null,
+                                    }
+                                  : row,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                      <ModelEffortPicker
+                        efforts={m.reasoningEfforts ?? []}
+                        onChange={(next) =>
                           setEdModels((prev) =>
                             prev.map((row, i) =>
-                              i === idx
-                                ? { ...row, id: e.target.value, name: e.target.value }
-                                : row,
-                            ),
-                          )
-                        }
-                      />
-                      <Input
-                        className="col-span-3 text-xs"
-                        type="number"
-                        placeholder="Örn: 131072"
-                        value={m.contextLimit ?? ""}
-                        onChange={(e) =>
-                          setEdModels((prev) =>
-                            prev.map((row, i) =>
-                              i === idx
-                                ? {
-                                    ...row,
-                                    contextLimit: e.target.value ? Number(e.target.value) : null,
-                                  }
-                                : row,
-                            ),
-                          )
-                        }
-                      />
-                      <Input
-                        className="col-span-3 text-xs"
-                        type="number"
-                        placeholder="Örn: 32768"
-                        value={m.outputLimit ?? ""}
-                        onChange={(e) =>
-                          setEdModels((prev) =>
-                            prev.map((row, i) =>
-                              i === idx
-                                ? {
-                                    ...row,
-                                    outputLimit: e.target.value ? Number(e.target.value) : null,
-                                  }
-                                : row,
+                              i === idx ? { ...row, reasoningEfforts: next } : row,
                             ),
                           )
                         }
