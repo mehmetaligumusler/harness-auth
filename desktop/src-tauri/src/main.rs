@@ -103,14 +103,20 @@ fn main() {
 
             {
                 let state = handle.state::<AppState>();
-                let autostart = state.settings.lock().unwrap().proxy_autostart;
+                let should_start_proxy = {
+                    let s = state.settings.lock().unwrap();
+                    s.proxy_autostart
+                        || s.claude_active_method == "zcode_oauth"
+                        || s.opencode_group_active.contains_key("zcode_oauth")
+                        || s.hermes_active_method == "zcode_oauth"
+                };
                 let has_account = state
                     .vault
                     .lock()
                     .unwrap()
                     .first_enabled_zcode_service()
                     .is_some();
-                if autostart && has_account {
+                if should_start_proxy && has_account {
                     let handle = handle.clone();
                     tauri::async_runtime::spawn(async move {
                         if commands::proxy_start(handle).await.is_err() {

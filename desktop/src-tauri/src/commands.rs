@@ -1248,9 +1248,6 @@ async fn ensure_zcode_service_ready(
         let rec = vault
             .find(account_id)
             .ok_or_else(|| "ZCode hesabı bulunamadı".to_string())?;
-        if !rec.enabled {
-            return Err("Seçilen hesap devre dışı".into());
-        }
         if rec.kind != "zcode_oauth" {
             return Err("ZCode Proxy yalnızca ZCode OAuth abonelik hesapları içindir".into());
         }
