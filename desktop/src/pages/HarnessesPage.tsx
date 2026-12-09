@@ -26,7 +26,6 @@ import {
   Dialog,
   Input,
   Label,
-  Select,
   Switch,
 } from "@/components/ui";
 import { PageHeader } from "@/components/common";
@@ -107,7 +106,6 @@ function HarnessQuickCard({
   compatibleAccounts,
   activeAccountId,
   activeModel,
-  hideModelSelector,
   canLaunchFolder,
   extraAction,
 }: {
@@ -122,7 +120,6 @@ function HarnessQuickCard({
   compatibleAccounts: UnifiedAccountSummary[];
   activeAccountId: string | null;
   activeModel: string | null;
-  hideModelSelector?: boolean;
   canLaunchFolder?: boolean;
   extraAction?: React.ReactNode;
 }) {
@@ -201,11 +198,10 @@ function HarnessQuickCard({
           <div className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
             {compatibleAccounts.map((acc) => {
               const isActive = activeAccountId === acc.id;
-              const models = hideModelSelector ? [] : modelsForAccount(acc);
               const currentModel =
                 isActive && activeModel
                   ? activeModel
-                  : acc.defaultModel ?? models[0] ?? undefined;
+                  : acc.defaultModel ?? undefined;
               const hint = acc.userHint || acc.keyHint || acc.baseUrl || acc.provider;
 
               return (
@@ -250,23 +246,6 @@ function HarnessQuickCard({
                   </button>
 
                   <div className="flex shrink-0 items-center gap-1">
-                    {!hideModelSelector && isActive && models.length > 1 && (
-                      <Select
-                        className="h-7 w-32 px-2 text-xs font-mono"
-                        value={currentModel ?? ""}
-                        disabled={busy}
-                        onChange={(e) =>
-                          void activateForHarness(harness, acc.id, e.target.value)
-                        }
-                      >
-                        {models.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </Select>
-                    )}
-
                     {isActive ? (
                       <Badge variant="success" className="text-[10px]">
                         {t("active")}
@@ -352,7 +331,6 @@ function OpenCodeGroupedCard({
   const openAddModalFor = useApp((s) => s.openAddModalFor);
   const openEditModalFor = useApp((s) => s.openEditModalFor);
   const opencodeToggleAccount = useApp((s) => s.opencodeToggleAccount);
-  const opencodeSetDefaultAccount = useApp((s) => s.opencodeSetDefaultAccount);
   const launchHarness = useApp((s) => s.launchHarness);
   const busy = useApp(
     (s) => !!s.busy["harness:opencode"] || !!s.busy["launch:opencode"],
@@ -539,11 +517,6 @@ function OpenCodeGroupedCard({
                 <div className="space-y-1">
                   {group.accounts.map((acc) => {
                     const isActive = resolveActiveInGroup(group, acc);
-                    const ocSlug = slugForOpenCode(acc);
-                    const isDefault =
-                      !!state.opencodeLive.activeModel &&
-                      state.opencodeLive.activeModel.startsWith(`${ocSlug}/`) &&
-                      isActive;
                     const models = modelsForAccount(acc);
                     const currentModel =
                       acc.defaultModel ?? models[0] ?? undefined;
@@ -607,35 +580,25 @@ function OpenCodeGroupedCard({
                         )}
 
                         <div className="flex shrink-0 items-center gap-1">
-                          {isDefault ? (
-                            <Badge variant="success" className="text-[10px]">
-                              Varsayılan
-                            </Badge>
-                          ) : isActive ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 px-2 text-xs"
-                              disabled={busy}
-                              onClick={() =>
-                                void opencodeSetDefaultAccount(acc.id, currentModel)
-                              }
-                            >
-                              Varsayılan Yap
-                            </Button>
-                          ) : !group.isCustomGroup ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 px-2 text-xs"
-                              disabled={busy}
-                              onClick={() =>
-                                void opencodeToggleAccount(acc.id, true, currentModel)
-                              }
-                            >
-                              Geçiş Yap
-                            </Button>
-                          ) : null}
+                          {!group.isCustomGroup && (
+                            isActive ? (
+                              <Badge variant="success" className="text-[10px]">
+                                {t("active")}
+                              </Badge>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  void opencodeToggleAccount(acc.id, true, currentModel)
+                                }
+                              >
+                                Geçiş Yap
+                              </Button>
+                            )
+                          )}
 
                           <Button
                             size="sm"
@@ -841,7 +804,6 @@ export function HarnessesPage() {
           subtitle="Tek aktif yöntem — Claude OAuth, Z.AI API, ZCode Proxy & Özel Model"
           icon={<Terminal className="h-5 w-5" />}
           defaultAddKind="claude_oauth"
-          hideModelSelector
           cliBadge={
             <Badge variant={state.claudeLive.cli.found ? "success" : "secondary"}>
               {state.claudeLive.cli.found
@@ -902,7 +864,6 @@ export function HarnessesPage() {
           subtitle="~/.zcode/v2 — ZCode OAuth & Z.AI API Anahtarı geçişi"
           icon={<Cpu className="h-5 w-5" />}
           defaultAddKind="z_api"
-          hideModelSelector
           cliBadge={
             <Badge variant={state.zcodeLive.installed ? "success" : "secondary"}>
               {state.zcodeLive.installed ? t("cliInstalled") : t("cliMissing")}
@@ -934,7 +895,6 @@ export function HarnessesPage() {
           subtitle="Google OAuth oturum değiştirici"
           icon={<Sparkles className="h-5 w-5" />}
           defaultAddKind="antigravity_oauth"
-          hideModelSelector
           cliBadge={
             <Badge variant={state.antigravityLive.cli.found ? "success" : "secondary"}>
               {state.antigravityLive.cli.found ? t("cliInstalled") : t("cliMissing")}

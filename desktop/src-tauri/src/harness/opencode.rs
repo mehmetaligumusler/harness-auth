@@ -634,11 +634,7 @@ pub fn apply_unified_account_at(
     chosen_model: Option<&str>,
     set_as_default: bool,
 ) -> Result<(), String> {
-    let cfg_path = paths.active_config_path();
-    let has_model_already = read_config_object(&cfg_path)
-        .map(|m| m.get("model").and_then(|v| v.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false))
-        .unwrap_or(false);
-    let write_default = set_as_default || !has_model_already;
+    let write_default = set_as_default;
     let slug = provider_slug_for_account(account);
 
     match account.kind.as_str() {
