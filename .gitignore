@@ -16,3 +16,8 @@ dist/
 src/proxy/captcha-worker-entry.bundle.js
 
 .env
+build.bat
+desktop/dist/
+desktop/src-tauri/target/
+*.exe
+*.msi
